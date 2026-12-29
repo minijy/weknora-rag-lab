@@ -361,10 +361,10 @@ func getEnrichedPassageForChat(ctx context.Context, result *types.SearchResult) 
 
 	// 如果只有内容，没有图片信息
 	if result.ImageInfo == "" {
-		return result.Content
+		return result.TableContent()
 	}
 
-	content, imageInfo := result.Content, result.ImageInfo
+	content, imageInfo := result.TableContent(), result.ImageInfo
 	if types.IsImageChildChunkType(result.ChunkType) {
 		// Standalone image hits can carry only OCR/caption text, without the
 		// Markdown image present in their parent. Expose their own addresses,

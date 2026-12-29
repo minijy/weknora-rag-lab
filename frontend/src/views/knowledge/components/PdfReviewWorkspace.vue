@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import type { PdfViewport } from '@/utils/pdfViewport'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { ParseBlock, ParseIssue } from '@/api/knowledge-base/index'
 import DocumentPreview from '@/components/document-preview.vue'
@@ -22,6 +23,85 @@ const locate = ref<SourceLocateRequest | null>(null)
 let token = 0
 const word = computed(() => props.fileType === 'docx')
 const wordLocationMissing = ref(false)
+const syncEnabled = ref(true)
+const layoutMode = ref(true)
+const leftViewport = ref<PdfViewport | null>(null)
+const rightViewport = ref<PdfViewport | null>(null)
+const latestViewport: Partial<Record<'source' | 'blocks', PdfViewport>> = {}
+function viewportChanged(side: 'source' | 'blocks', view: PdfViewport) {
+  latestViewport[side] = view
+  if (word.value || !layoutMode.value || !syncEnabled.value || activePane.value !== side) return
+  if (page.value != null && page.value !== view.page) page.value = null
+  const target = side === 'source' ? rightViewport : leftViewport
+  target.value = { ...view, token: ++token }
+}
+const rightLocate = ref<SourceLocateRequest | null>(null)
+function validDisplayRuns(block: ParseBlock) {
+  const runs = block.attributes?.display_runs
+  const length = Array.from(block.text || '').length
+  if (!Array.isArray(runs)) return []
+  return runs.filter(run => run && Number.isInteger(run.start) && Number.isInteger(run.end) && run.start >= 0 && run.end > run.start && run.end <= length && validSourceBox(run.bbox))
+}
+function validColumnWidths(block: ParseBlock) {
+  const widths = block.attributes?.table_column_widths
+  return Array.isArray(widths) && widths.length && widths.every(w => typeof w === 'number' && Number.isFinite(w) && w > 0) ? widths : []
+}
+const regions = computed(() => filtered.value.flatMap(block => {
+  const loc = block.locator
+  if (!loc || !Number.isInteger(loc.page) || Number(loc.page) < 1 || !validSourceBox(loc.bbox)) return []
+  return [{ id: block.id, page: Number(loc.page), bbox: loc.bbox as number[], text: block.text || '', kind: block.kind, displayRuns: validDisplayRuns(block), columnWidths: validColumnWidths(block), label: `${block.kind} · ${block.text || block.id}`, warning: hasIssue(block) }]
+}))
+const selectedBlock = computed(() => props.blocks.find(block => block.id === selected.value))
+const unmappedBlocks = computed(() => filtered.value.filter(block => !regions.value.some(region => region.id === block.id)))
+function rightPageChanged(value: number) {
+  if (layoutMode.value || !syncEnabled.value || activePane.value !== 'blocks') return
+  if (page.value != null && page.value !== value) page.value = null
+  reveal({ type: 'pdf', page: value })
+}
+function selectRegion(id: string) {
+  const block = props.blocks.find(block => block.id === id)
+  if (!block) return
+  if (layoutMode.value && syncEnabled.value) {
+    activePane.value = 'blocks'
+    selected.value = id
+    const view = latestViewport.blocks
+    if (view) leftViewport.value = { ...view, token: ++token }
+  } else selectBlock(block)
+}
+const blockPane = ref<HTMLElement | null>(null)
+const activePane = ref<'source' | 'blocks'>('source')
+let lastBlockLocation = ''
+watch([syncEnabled, layoutMode], () => {
+  const view = latestViewport[activePane.value]
+  if (view) viewportChanged(activePane.value, view)
+})
+async function sourcePageChanged(value: number) {
+  if (word.value || !syncEnabled.value || activePane.value !== 'source') return
+  lastBlockLocation = ''
+  if (page.value != null && page.value !== value) page.value = null
+  if (layoutMode.value) return
+  const index = filtered.value.findIndex(block => block.locator?.page === value)
+  if (index < 0) return
+  shown.value = Math.max(shown.value, index + 30)
+  await nextTick()
+  const panel = blockPane.value
+  const target = panel?.querySelector<HTMLElement>(`[data-source-page="${value}"]`)
+  if (panel && target) panel.scrollTop += target.getBoundingClientRect().top - panel.getBoundingClientRect().top - 8
+}
+function blocksScrolled() {
+  if (word.value || layoutMode.value || !syncEnabled.value || activePane.value !== 'blocks') return
+  const panel = blockPane.value
+  if (!panel) return
+  const top = panel.getBoundingClientRect().top + 20
+  const items = [...panel.querySelectorAll<HTMLElement>('[data-source-page]')]
+  const el = items.find(item => item.getBoundingClientRect().bottom > top)
+  const block = filtered.value.find(item => item.id === el?.dataset.blockId)
+  if (block?.locator?.page && block.id !== lastBlockLocation) {
+    lastBlockLocation = block.id
+    reveal({ type: 'pdf', page: block.locator.page, bbox: validSourceBox(block.locator.bbox) ? block.locator.bbox : undefined })
+  }
+}
+
 
 const pages = computed(() => [...new Set(props.blocks.flatMap(block => {
   const value = block.locator?.page
@@ -83,22 +163,33 @@ function selectReviewCandidate(block: ParseBlock, bbox: NonNullable<SourceLocato
 }
 
 function selectBlock(block: ParseBlock) {
+  activePane.value = 'blocks'
   selected.value = block.id
   const [locator] = parseSourceLocators([{ ...block.locator, type: 'pdf' }])
   if (locator) reveal(locator)
 }
 
 watch(() => props.knowledgeId, () => {
+  activePane.value = 'source'
+  lastBlockLocation = ''
   page.value = null
   issuesOnly.value = false
   selected.value = ''
   shown.value = 30
   locate.value = null
+  rightLocate.value = null
+  leftViewport.value = null
+  rightViewport.value = null
+  delete latestViewport.source
+  delete latestViewport.blocks
 })
 watch(page, value => {
   selected.value = ''
   shown.value = 30
-  if (value != null) reveal({ type: 'pdf', page: value })
+  if (value != null) {
+    reveal({ type: 'pdf', page: value })
+    rightLocate.value = { locators: [{ type: 'pdf', page: value }], quotes: [], token: ++token }
+  }
 })
 watch(issuesOnly, () => {
   selected.value = ''
@@ -108,23 +199,35 @@ watch(issuesOnly, () => {
 
 <template>
   <div class="pdf-review-workspace" :data-testid="word ? 'docx-review-workspace' : 'pdf-review-workspace'">
-    <section class="pdf-review-source" :aria-label="t(word ? 'knowledgeBase.docxReviewSource' : 'knowledgeBase.pdfReviewSource')">
-      <h5>{{ t(word ? 'knowledgeBase.docxReviewSource' : 'knowledgeBase.pdfReviewSource') }}</h5>
-      <DocumentPreview :knowledge-id="knowledgeId" :knowledge-base-id="knowledgeBaseId" :file-name="fileName"
-        :file-type="fileType || 'pdf'" active source-mode fill-height :locate="locate" :show-tracked-changes="word"
-        @located="wordLocationMissing = word && !($event.found)" />
-    </section>
-    <section class="pdf-review-blocks" :aria-label="t('knowledgeBase.pdfReviewBlocks')">
-      <h5>{{ t(word ? 'knowledgeBase.docxReviewChanges' : 'knowledgeBase.pdfReviewBlocks') }}</h5>
-      <p v-if="word && moreWordChanges" role="status">{{ t('knowledgeBase.docxReviewMoreChanges') }}</p>
-      <p v-if="wordLocationMissing" role="status">{{ t('knowledgeBase.docxReviewLocationUnavailable') }}</p>
-      <div v-if="!word" class="pdf-review-filters">
+    <div v-if="!word" class="pdf-review-filters" role="group" aria-label="PDF 对照设置">
+        <t-checkbox v-model="layoutMode">原版面与坐标框</t-checkbox>
+        <t-checkbox v-model="syncEnabled">同步滚动与缩放</t-checkbox>
         <t-select v-if="pageOptions.length" v-model="page" clearable :options="pageOptions"
           :placeholder="t('knowledgeBase.pdfReviewAllPages')" :aria-label="t('knowledgeBase.pdfReviewAllPages')" />
         <t-checkbox v-model="issuesOnly">{{ t('knowledgeBase.pdfReviewIssuesOnly') }}</t-checkbox>
-      </div>
+      <t-tooltip content="仅按原件坐标排布实际识别文字，未识别区域留空；字体为近似显示。点击框查看完整文字，橙框表示异常。">
+        <span class="pdf-review-help" tabindex="0">使用说明 ⓘ</span>
+      </t-tooltip>
+    </div>
+
+    <section @focusin="activePane = 'source'" @wheel.passive="activePane = 'source'" @pointerdown="activePane = 'source'" class="pdf-review-source" :aria-label="t(word ? 'knowledgeBase.docxReviewSource' : 'knowledgeBase.pdfReviewSource')">
+      <h5 v-if="word">{{ t(word ? 'knowledgeBase.docxReviewSource' : 'knowledgeBase.pdfReviewSource') }}</h5>
+      <DocumentPreview :knowledge-id="knowledgeId" :knowledge-base-id="knowledgeBaseId" :file-name="fileName"
+        :file-type="fileType || 'pdf'" active source-mode fill-height :hide-toolbar="!word" :viewport="leftViewport" @viewport-change="viewportChanged('source', $event)" :locate="locate" :show-tracked-changes="word"
+        @page-change="sourcePageChanged" @located="wordLocationMissing = word && !($event.found)" />
+    </section>
+    <section ref="blockPane" @scroll.passive="blocksScrolled" @focusin="activePane = 'blocks'" @wheel.passive="activePane = 'blocks'" @pointerdown="activePane = 'blocks'" :class="{ 'is-layout': !word && layoutMode }" class="pdf-review-blocks" :aria-label="t('knowledgeBase.pdfReviewBlocks')">
+      <h5 v-if="word">{{ t(word ? 'knowledgeBase.docxReviewChanges' : 'knowledgeBase.pdfReviewBlocks') }}</h5>
+      <p v-if="word && moreWordChanges" role="status">{{ t('knowledgeBase.docxReviewMoreChanges') }}</p>
+      <p v-if="wordLocationMissing" role="status">{{ t('knowledgeBase.docxReviewLocationUnavailable') }}</p>
+      <template v-if="!word && layoutMode">
+        <DocumentPreview :knowledge-id="knowledgeId" :knowledge-base-id="knowledgeBaseId" :file-name="fileName"
+          file-type="pdf" active source-mode fill-height hide-toolbar layout-text-only :viewport="rightViewport" @viewport-change="viewportChanged('blocks', $event)" :locate="rightLocate" :source-regions="regions" :selected-region="selected"
+          @region-select="selectRegion" @page-change="rightPageChanged" />
+      </template>
+      <template v-else>
       <p v-if="!filtered.length" class="pdf-review-empty">{{ t('knowledgeBase.pdfReviewEmpty') }}</p>
-      <article v-for="block in filtered.slice(0, shown)" :key="block.id" class="pdf-review-block"
+      <article v-for="block in filtered.slice(0, shown)" :key="block.id" :data-source-page="block.locator?.page" :data-block-id="block.id" class="pdf-review-block"
         :class="{ 'is-selected': block.id === selected }">
         <button v-if="!word" type="button" class="pdf-review-block-heading" :aria-pressed="block.id === selected"
           @click="selectBlock(block)">
@@ -165,14 +268,24 @@ watch(issuesOnly, () => {
       <t-button v-if="filtered.length > shown" variant="outline" size="small" @click="shown += 30">
         {{ t('knowledgeBase.pdfReviewMore') }}
       </t-button>
+      </template>
     </section>
+        <div v-if="!word && layoutMode && selectedBlock" class="pdf-review-inspection" aria-live="polite">
+          <strong>识别结果 · 第 {{ selectedBlock.locator?.page || '?' }} 页 · {{ selectedBlock.kind }}</strong>
+          <p class="pdf-review-text">{{ selectedBlock.text || '此区域没有识别文字' }}</p>
+          <p v-for="issue in selectedBlock.issues || []" :key="issue.code">{{ issue.message || issue.code }}</p>
+        </div>
+        <details v-if="!word && layoutMode && unmappedBlocks.length" class="pdf-review-inspection">
+          <summary>{{ unmappedBlocks.length }} 个块无有效坐标，无法画框</summary>
+          <p v-for="block in unmappedBlocks" :key="block.id">{{ block.text || block.id }}</p>
+        </details>
   </div>
 </template>
 
 <style scoped>
 .pdf-review-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   min-height: 440px;
 }
@@ -187,9 +300,15 @@ watch(issuesOnly, () => {
 .pdf-review-source { display: flex; flex-direction: column; overflow: hidden; }
 .pdf-review-source :deep(.document-preview) { min-height: 0; flex: 1; }
 .pdf-review-source h5, .pdf-review-blocks h5 { margin: 0; padding: 12px; font-size: 14px; }
+.pdf-review-blocks.is-layout { display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.pdf-review-blocks.is-layout h5 { padding: 12px; }
+.pdf-review-blocks.is-layout > .document-preview { flex: 1; min-height: 160px; }
+.pdf-review-inspection { grid-column: 1 / -1; max-height: 150px; overflow: auto; padding: 8px; border-top: 1px solid var(--td-component-border); font-size: 13px; }
 .pdf-review-blocks { padding: 0 12px 12px; }
 .pdf-review-blocks h5 { padding-inline: 0; }
-.pdf-review-filters { display: grid; gap: 8px; margin-bottom: 12px; }
+.pdf-review-filters { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; padding: 8px 12px; border: 1px solid var(--td-component-border); border-radius: 8px; }
+.pdf-review-filters :deep(.t-select__wrap) { width: 160px; max-width: 100%; }
+.pdf-review-help { font-size: 12px; color: var(--td-text-color-secondary); cursor: help; }
 .pdf-review-block { margin-bottom: 8px; padding: 8px; border: 1px solid var(--td-component-border); border-radius: 6px; }
 .pdf-review-block.is-selected { border-color: var(--td-brand-color); }
 .pdf-review-block-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }

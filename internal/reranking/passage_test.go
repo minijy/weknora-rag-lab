@@ -245,3 +245,13 @@ func TestModelPassageKeepsWorkbookRowIdentityBeforeColumnLabels(t *testing.T) {
 		t.Fatalf("other formats should keep their usual heading order, got %q", got)
 	}
 }
+
+func TestModelPassageIncludesLinkedFootnotesOnce(t *testing.T) {
+	result := &types.SearchResult{Content: "Decision (f).", ChunkMetadata: types.JSON(`{"linked_pdf_footnotes":[{"text":"(f) Reference 42."}]}`)}
+	if got := ModelPassage(context.Background(), result); strings.Count(got, "Reference 42.") != 1 {
+		t.Fatalf("missing footnote in reranker: %q", got)
+	}
+	if result.Content != "Decision (f)." {
+		t.Fatal("source changed")
+	}
+}

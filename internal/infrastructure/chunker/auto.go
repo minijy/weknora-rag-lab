@@ -213,6 +213,7 @@ func splitAutoWithRows(text string, cfg SplitterConfig, rows []WorksheetRow) Par
 	source := []rune(text)
 	blocks := autoBlocks(source)
 	blocks = alignWorksheetBlocks(source, blocks, worksheetBlocks(source, rows))
+	blocks = packMarkdownTables(source, blocks, cfg.ChunkSize)
 	blocks = autoJSONBlocks(source, blocks, cfg.ChunkSize)
 	if cfg.SemanticModelURL != "" {
 		blocks = isolateMixedProse(source, blocks, cfg.ChunkSize)
@@ -222,6 +223,9 @@ func splitAutoWithRows(text string, cfg SplitterConfig, rows []WorksheetRow) Par
 	for i := 0; i < len(blocks); i++ {
 		block := blocks[i]
 		header := autoHeader(block.header, cfg.ChunkSize)
+		if block.kind == "table" {
+			header = block.header // already budgeted; keep every column label
+		}
 		limit := cfg.ChunkSize
 		if header != "" {
 			limit -= runeLen(header) + 2
@@ -588,14 +592,14 @@ func groupAutoParents(text string, result *ParentChildResult, limit int) {
 	source := []rune(text)
 	for i := 0; i < len(result.Children); {
 		first := result.Children[i]
-		if first.ParentIndex >= 0 || first.AutoDecision.Strategy == "table_row" {
+		if first.ParentIndex >= 0 || first.AutoDecision.Strategy == "table_row" || first.AutoDecision.Strategy == "table" {
 			i++
 			continue
 		}
 		j := i + 1
 		for j < len(result.Children) {
 			next := result.Children[j]
-			if next.ParentIndex >= 0 || next.AutoDecision.Strategy == "table_row" ||
+			if next.ParentIndex >= 0 || next.AutoDecision.Strategy == "table_row" || next.AutoDecision.Strategy == "table" ||
 				next.ContextHeader != first.ContextHeader || next.End-first.Start > limit {
 				break
 			}

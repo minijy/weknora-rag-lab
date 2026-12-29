@@ -2721,6 +2721,7 @@ class PDFParser(BaseParser):
 
     def __init__(self, file_name: str = "", file_type=None, **kwargs):
         # Capture per-upload override before BaseParser consumes kwargs.
+        self._docling_layout = str(kwargs.pop("pdf_docling_layout", "false")).lower() == "true"
         raw = kwargs.pop("pdf_force_scanned", None)
         super().__init__(file_name=file_name, file_type=file_type, **kwargs)
         # Priority: per-upload override > global env > default (False).
@@ -2736,6 +2737,11 @@ class PDFParser(BaseParser):
         if reason := _pdf_access_issue(content):
             logger.info("PDFParser: PDF access review (%s): %s", reason, self.file_name)
             return _restricted_pdf_review(self.file_name, self.file_type, reason)
+        if self._docling_layout:
+            if self._force_scanned:
+                raise ValueError("Docling layout and force-scanned mode cannot be combined")
+            from docreader.parser.docling_layout import parse_docling_layout
+            return parse_docling_layout(content, self.file_name)
         if self._force_scanned:
             logger.info(
                 "PDFParser: force scanned mode enabled for %s",
@@ -2771,6 +2777,9 @@ class PDFParser(BaseParser):
         """Prepare PDF metadata, then render scanned pages only as consumed."""
         if reason := _pdf_access_issue(content):
             document = _restricted_pdf_review(self.file_name, self.file_type, reason)
+            return ParsedDocumentStream(document=document, image_count=0)
+        if self._docling_layout:
+            document = self.parse_into_text(content)
             return ParsedDocumentStream(document=document, image_count=0)
         if self._force_scanned:
             stream = PDFScannedParser(

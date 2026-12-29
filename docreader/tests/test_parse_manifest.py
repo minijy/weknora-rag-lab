@@ -183,3 +183,18 @@ def test_docx_manifest_reports_additional_revisions_beyond_display_limit():
     assert len(issues) == 64
     assert issues[0].details["more_revisions"] is True
     assert issues[-1].details["text"] == "item 63"
+
+
+def test_single_character_paragraph_does_not_consume_next_page_heading():
+    text = '署名\n\n2\n\nSCHEDULE\n\n正文'
+    start = text.index('SCHEDULE')
+    doc = Document(content=text, source_blocks=[
+        {'start':4,'end':5,'locator':{'type':'pdf','page':2,'bbox':[.45,.95,.55,.97]}},
+        {'start':start,'end':start+8,'locator':{'type':'pdf','page':3,'bbox':[.4,.1,.6,.12]}},
+    ])
+    finalize_parse_manifest(doc, file_type='pdf')
+    blocks = doc.parse_manifest.blocks
+    texts = [text[b.start:b.end] for b in blocks]
+    assert texts == ['署名','2','SCHEDULE','正文']
+    assert blocks[1].locator['page'] == 2
+    assert blocks[2].locator['page'] == 3

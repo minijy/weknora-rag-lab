@@ -182,7 +182,7 @@ func visibleLinkLabels(text string) string {
 // Generated questions are omitted when the knowledge base has turned question
 // generation off.
 func EnrichedPassage(ctx context.Context, result *types.SearchResult) string {
-	combinedText := CleanPassage(result.Content)
+	combinedText := CleanPassage(types.AppendLinkedFootnotes(result.Content, result.ChunkMetadata))
 	var enrichments []string
 	// An image OCR or caption chunk's body is that same text, and its
 	// image_info repeats it; appending it again doubled the passage.

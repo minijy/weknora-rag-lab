@@ -159,7 +159,7 @@ func (p *PluginMerge) attachCitationSources(ctx context.Context, results []*type
 			source.ChunkIndex = c.ChunkIndex
 			source.ChunkType = string(c.ChunkType)
 			source.ParentChunkID = c.ParentChunkID
-			source.SourceLocators = c.SourceLocators
+			source.SourceLocators = append(append(types.SourceLocators(nil), c.SourceLocators...), types.LinkedFootnoteLocators(c.Metadata)...)
 			source.ImageInfo = c.ImageInfo
 			source.StartAt = c.StartAt
 			source.EndAt = c.EndAt

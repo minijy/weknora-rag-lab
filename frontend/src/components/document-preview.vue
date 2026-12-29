@@ -1,5 +1,6 @@
 // @ts-nocheck
 <script setup lang="ts">
+import type { PdfViewport } from '@/utils/pdfViewport';
 import { indexEmbeddedSourceImages } from '@/utils/sourceImage';
 import { ref, shallowRef, watch, onMounted, onUnmounted, onErrorCaptured, nextTick, defineAsyncComponent } from 'vue';
 import { getKnowledgeDetails, listKnowledgeFiles, previewKnowledgeFile } from '@/api/knowledge-base/index';
@@ -19,6 +20,7 @@ import {
   rewriteKnowledgeMarkdownImages,
 } from '@/utils/markdownPreviewImages';
 import { buildHtmlPreview } from '@/utils/htmlPreview';
+import { renderHtmlDocument } from '@/utils/htmlDocumentPreview';
 import MermaidFilePreview from './mermaid-file/MermaidFilePreview.vue';
 import { renderMermaidImages } from './mermaid-file/renderImages';
 import {
@@ -76,6 +78,11 @@ const props = defineProps<{
    */
   sourceMode?: boolean;
   showTrackedChanges?: boolean;
+  sourceRegions?: { id: string; page: number; bbox: number[]; label: string; text?: string; kind?: string; displayRuns?: { start: number; end: number; bbox: number[] }[]; columnWidths?: number[]; warning?: boolean }[];
+  selectedRegion?: string;
+  viewport?: PdfViewport | null;
+  hideToolbar?: boolean;
+  layoutTextOnly?: boolean;
   /** Where to scroll and what to highlight once the file is rendered. */
   locate?: SourceLocateRequest | null;
 }>();
@@ -83,6 +90,9 @@ const props = defineProps<{
 export type SourceLocateResult = { found: boolean; precise: boolean; granularity?: string; reason?: string };
 
 const emit = defineEmits<{
+  viewportChange: [view: PdfViewport];
+  regionSelect: [id: string];
+  pageChange: [page: number];
   located: [result: SourceLocateResult];
 }>();
 
@@ -104,6 +114,7 @@ const markdownHtml = ref('');
 const excelHtml = ref('');
 const mermaidSource = ref<string | null>(null);
 let loadedMermaidBlob: Blob | undefined;
+const htmlDocument = ref('');
 const htmlViewMode = ref<'render' | 'source'>('render');
 const pptxData = shallowRef<ArrayBuffer | null>(null);
 const pdfData = shallowRef<ArrayBuffer | null>(null);
@@ -551,7 +562,7 @@ function getPreviewSourceKey(): string {
 
 // Skill-generated HTML is often a self-contained chart that needs its own
 // scripts. Knowledge-base files and chat attachments are untrusted uploads:
-// they stay as source, matching the previous text preview.
+// they render as sanitized document text without scripts or remote resources.
 function allowsHtmlScriptPreview(): boolean {
   return getPreviewSourceKey().startsWith('artifact:');
 }
@@ -592,7 +603,8 @@ async function loadPreview() {
   const isStaleLoad = () => generation !== markdownImageGeneration || getPreviewSourceKey() !== sourceKey;
   loading.value = true;
   error.value = '';
-  htmlViewMode.value = allowsHtmlScriptPreview() ? 'render' : 'source';
+  htmlViewMode.value = 'render';
+  htmlDocument.value = '';
 
   let ft = resolveFilePreviewExt(props.fileName, props.fileType);
   previewType.value = resolvePreviewKind(ft);
@@ -655,6 +667,11 @@ async function loadPreview() {
           const previewHtml = buildHtmlPreview(await blob.text());
           if (isStaleLoad()) return;
           blobUrl.value = URL.createObjectURL(new Blob([previewHtml], { type: 'text/html;charset=utf-8' }));
+        }
+        if (!allowsHtmlScriptPreview()) {
+          const rendered = renderHtmlDocument(await blob.text());
+          if (isStaleLoad()) return;
+          htmlDocument.value = rendered;
         }
         await renderText(blob, ft || 'html');
         break;
@@ -770,7 +787,7 @@ function scheduleLocate() {
 }
 
 watch(
-  () => props.locate?.token,
+  () => [props.locate?.token, htmlViewMode.value],
   () => {
     if (loadedForId && !loading.value) scheduleLocate();
   },
@@ -1122,7 +1139,8 @@ function applyLocate() {
       case 'excel': result = locateExcel(request); break;
       case 'epub': result = locateEpub(request); break;
       case 'text':
-      case 'html': result = locateText(request); break;
+      case 'html': result = htmlViewMode.value === 'render' && !allowsHtmlScriptPreview()
+        ? locateQuote(previewContent.value, previewContent.value, evidenceQuotes(request)) : locateText(request); break;
       case 'markdown': result = locateMarkdown(request); break;
       case 'image': result = locateImage(request); break;
       case 'audio': result = locateAudio(request); break;
@@ -1161,12 +1179,12 @@ onUnmounted(() => {
 <template>
   <div ref="previewRoot" tabindex="-1" :aria-label="fileName" class="document-preview" :class="{ 'is-fullscreen': isFullscreen, 'fill-height': fillHeight }">
     <!-- Toolbar -->
-    <Teleport :to="toolbarTarget || 'body'" :disabled="isFullscreen || !toolbarTarget">
+    <Teleport v-if="!hideToolbar || isFullscreen" :to="toolbarTarget || 'body'" :disabled="isFullscreen || !toolbarTarget">
       <div class="preview-toolbar" :class="{ 'is-inline': toolbarTarget && !isFullscreen }" v-if="isFullscreen || (!loading && !error && previewType !== 'unsupported')">
         <span v-if="isFullscreen" class="preview-toolbar-title" :title="fileName">{{ fileName }}</span>
         <div class="preview-toolbar-actions">
           <t-button
-            v-if="previewType === 'html' && allowsHtmlScriptPreview()"
+            v-if="previewType === 'html'"
             theme="default" variant="text" size="small" shape="square"
             :title="htmlViewMode === 'render' ? $t('preview.htmlSource') : $t('preview.htmlRendered')"
             :aria-label="htmlViewMode === 'render' ? $t('preview.htmlSource') : $t('preview.htmlRendered')"
@@ -1208,13 +1226,13 @@ onUnmounted(() => {
 
     <!-- PDF -->
     <div v-else-if="previewType === 'pdf' && pdfData" class="preview-pdf preview-pdf--source">
-      <PdfSourceViewer :data="pdfData" :file-name="fileName" :locate="locate" @located="(r) => emit('located', r)" />
+      <PdfSourceViewer :layout-text-only="layoutTextOnly" :viewport="viewport" @viewport-change="emit('viewportChange', $event)" :regions="sourceRegions" :selected-region="selectedRegion" @region-select="emit('regionSelect', $event)" @page-change="emit('pageChange', $event)" :data="pdfData" :file-name="fileName" :locate="locate" @located="(r) => emit('located', r)" />
     </div>
     <div v-else-if="previewType === 'pdf' && blobUrl" class="preview-pdf">
       <iframe ref="previewContent" tabindex="0" :title="fileName" :src="blobUrl" class="pdf-iframe" @load="onPreviewFrameLoad" />
     </div>
 
-    <!-- HTML: artifacts render in a unique-origin iframe; other sources stay as source. -->
+    <!-- HTML artifacts keep their isolated iframe; uploads render sanitized document content. -->
     <div v-else-if="previewType === 'html'" class="preview-html">
       <iframe
         v-if="allowsHtmlScriptPreview() && htmlViewMode === 'render' && blobUrl"
@@ -1227,7 +1245,8 @@ onUnmounted(() => {
         referrerpolicy="no-referrer"
         @load="onPreviewFrameLoad"
       />
-      <pre v-else-if="!allowsHtmlScriptPreview() || htmlViewMode === 'source'" ref="previewContent" tabindex="0" :aria-label="fileName" class="code-preview"><code class="hljs" v-html="highlightedCode"></code></pre>
+      <div v-else-if="htmlViewMode === 'render' && !allowsHtmlScriptPreview()" ref="previewContent" tabindex="0" :aria-label="fileName" class="html-document" v-html="htmlDocument"></div>
+      <pre v-else-if="htmlViewMode === 'source'" ref="previewContent" tabindex="0" :aria-label="fileName" class="code-preview"><code class="hljs" v-html="highlightedCode"></code></pre>
     </div>
 
     <!-- Image -->
@@ -1560,6 +1579,14 @@ onUnmounted(() => {
   min-height: 420px;
   display: flex;
   flex-direction: column;
+  .html-document {
+    flex: 1; overflow: auto; min-height: 0; padding: 20px 24px;
+    background: @bg-white; color: var(--td-text-color-primary); line-height: 1.8;
+    overflow-wrap: anywhere;
+    :deep(h1) { font-size: 24px; line-height: 1.4; }
+    :deep(table) { width: 100%; border-collapse: collapse; }
+    :deep(td), :deep(th) { border: 1px solid @border-color; padding: 6px 10px; }
+  }
   .html-iframe {
     flex: 1;
     width: 100%;

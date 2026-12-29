@@ -977,7 +977,7 @@ func groundedPassages(cm *types.ChatManage, registry *modelcontext.Registry) []g
 			if original == nil || id == "" {
 				continue
 			}
-			text := reranking.CleanPassage(groundedOCRContinuations(original.Content, original.SourceLocators))
+			text := reranking.CleanPassage(groundedOCRContinuations(original.TableContent(), original.SourceLocators))
 			document := original.KnowledgeID
 			if document == "" {
 				document = original.ID

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import type { PdfViewport } from '@/utils/pdfViewport'
 import type { SourceLocateRequest } from '@/utils/sourceLocator'
 import { resolvePdfSource, mergeSourceRects, type PdfTarget } from '@/utils/pdfSourceLocate'
 import { findTextRanges } from '@/utils/sourceLocatorDom'
@@ -18,9 +19,16 @@ const props = defineProps<{
   data: ArrayBuffer | null
   fileName?: string
   locate?: SourceLocateRequest | null
+  regions?: { id: string; page: number; bbox: number[]; label: string; text?: string; kind?: string; displayRuns?: { start: number; end: number; bbox: number[] }[]; columnWidths?: number[]; warning?: boolean }[]
+  layoutTextOnly?: boolean
+  selectedRegion?: string
+  viewport?: PdfViewport | null
 }>()
 
 const emit = defineEmits<{
+  viewportChange: [view: PdfViewport]
+  regionSelect: [id: string]
+  pageChange: [page: number]
   located: [result: PdfLocateResult]
   error: [message: string]
 }>()
@@ -30,6 +38,7 @@ const { t } = useI18n()
 const scroller = ref<HTMLElement | null>(null)
 const pageCount = ref(0)
 const currentPage = ref(1)
+watch(currentPage, value => emit('pageChange', value))
 const zoom = ref(1)
 const loading = ref(false)
 const error = ref('')
@@ -72,6 +81,43 @@ function pageStyle(page: number) {
   return { aspectRatio: `1 / ${pageRatio(page)}`, width: `${zoom.value * 100}%` }
 }
 
+type ReviewRegion = NonNullable<typeof props.regions>[number]
+function regionTextStyle(region: ReviewRegion) {
+  const w = region.bbox[2] - region.bbox[0]
+  const h = (region.bbox[3] - region.bbox[1]) * pageRatio(region.page)
+  const count = Math.max(1, Array.from(region.text || '').length)
+  const font = Math.min(h / 1.15, Math.sqrt(w * h / (count * .58 * 1.15)), .028)
+  return { fontSize: `${Math.max(.004, font) * 100}cqw` }
+}
+async function fitParsedText(pageNumber: number) {
+  await nextTick()
+  const page = pageElements.get(pageNumber)
+  if (!page || !props.layoutTextOnly) return
+  for (const node of page.querySelectorAll<HTMLElement>('.is-parsed-text')) {
+    if (node.dataset.hasRuns === 'true') continue
+    // Preserve the supplied region; reduce only the display font when wrapping
+    // or table borders would otherwise hide recognized text.
+    for (let attempt = 0; attempt < 12; attempt++) {
+      if (node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1) break
+      const font = parseFloat(getComputedStyle(node).fontSize)
+      node.style.fontSize = `${font * .9 / Math.max(1, page.clientWidth) * 100}cqw`
+    }
+  }
+}
+function displayRunStyle(region: ReviewRegion, run: { bbox: number[] }) {
+  const [left, top, right, bottom] = region.bbox
+  return { position: 'absolute' as const, left: `${(run.bbox[0]-left)/(right-left)*100}%`,
+    top: `${(run.bbox[1]-top)/(bottom-top)*100}%`,
+    fontSize: `${(run.bbox[3]-run.bbox[1])*pageRatio(region.page)*100/0.9}cqw`, lineHeight: '0.9', whiteSpace: 'pre' as const }
+}
+function displayRunText(region: ReviewRegion, run: { start: number; end: number }) {
+  return Array.from(region.text || '').slice(run.start, run.end).join('')
+}
+function tableRows(region: ReviewRegion) {
+  if (region.kind !== 'table') return []
+  return (region.text || '').split('\n').filter(line => line.trim().startsWith('|') && !/^\s*\|?[\s:|\-]+$/.test(line))
+    .map(line => line.trim().replace(/^\||\|$/g, '').split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|')))
+}
 function setPageRef(page: number, el: unknown) {
   const node = el as HTMLElement | null
   const previous = pageElements.get(page)
@@ -135,6 +181,8 @@ async function renderPage(pageNumber: number): Promise<void> {
 
   const viewport = page.getViewport({ scale })
   ratios[pageNumber] = viewport.height / viewport.width
+
+  if (props.layoutTextOnly) { await fitParsedText(pageNumber); return }
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
   const canvas = document.createElement('canvas')
@@ -230,6 +278,38 @@ function onIntersect(entries: IntersectionObserverEntry[]) {
   }
 }
 
+function emitViewport() {
+  const box = scroller.value
+  const el = pageElements.get(currentPage.value)
+  if (!box || !el || !el.offsetHeight) return
+  emit('viewportChange', { page: currentPage.value, y: (box.scrollTop - el.offsetTop) / el.offsetHeight,
+    x: box.scrollLeft / Math.max(1, el.offsetWidth), zoom: zoom.value })
+}
+let viewportVersion = 0
+async function applyViewport(view?: PdfViewport | null) {
+  if (!view || !pdf.value || !Number.isInteger(view.page) || view.page < 1 || view.page > pageCount.value ||
+      ![view.x, view.y, view.zoom].every(Number.isFinite)) return
+  const version = ++viewportVersion
+  const nextZoom = Math.max(.5, Math.min(3, view.zoom))
+  const changed = nextZoom !== zoom.value
+  zoom.value = nextZoom
+  try {
+    const targetPage = await pdf.value.getPage(view.page)
+    const viewport = targetPage.getViewport({ scale: 1 })
+    ratios[view.page] = viewport.height / viewport.width
+  } catch { return }
+  await nextTick()
+  if (version !== viewportVersion) return
+  const box = scroller.value
+  const el = pageElements.get(view.page)
+  if (!box || !el) return
+  box.scrollTop = el.offsetTop + view.y * el.offsetHeight
+  box.scrollLeft = view.x * el.offsetWidth
+  currentPage.value = view.page
+  if (changed) rerenderVisible()
+  if (props.layoutTextOnly) await fitParsedText(view.page)
+}
+watch(() => props.viewport, view => { void applyViewport(view) })
 function onScroll() {
   const box = scroller.value
   if (!box) return
@@ -240,6 +320,7 @@ function onScroll() {
       break
     }
   }
+  emitViewport()
 }
 
 function rerenderVisible() {
@@ -254,6 +335,8 @@ function setZoom(next: number) {
   void nextTick(() => {
     if (box) box.scrollTop = anchor * box.scrollHeight
     rerenderVisible()
+    onScroll()
+    if (props.layoutTextOnly) void fitParsedText(currentPage.value)
   })
 }
 
@@ -395,6 +478,7 @@ async function load() {
     await nextTick()
     containerWidth = scroller.value?.clientWidth ? scroller.value.clientWidth - 24 : 600
     if (props.locate) await applyLocate(props.locate)
+    if (props.viewport) await applyViewport(props.viewport)
   } catch (err) {
     console.error('PDF preview failed:', err)
     error.value = t('preview.loadFailed')
@@ -455,6 +539,19 @@ defineExpose({ relocate: () => applyLocate(props.locate) })
         :data-page="page"
         :style="pageStyle(page)"
       >
+        <div v-if="regions?.length" class="pdf-source-page__regions">
+          <button v-for="region in regions.filter(r => r.page === page)" :key="region.id"
+            type="button" class="pdf-source-region" :class="{ 'is-selected': selectedRegion === region.id, 'is-warning': region.warning, 'is-parsed-text': layoutTextOnly }"
+            :data-has-runs="!!region.displayRuns?.length" :aria-label="region.label" :aria-pressed="selectedRegion === region.id" :title="region.label"
+            :style="{ left: `${region.bbox[0] * 100}%`, top: `${region.bbox[1] * 100}%`, width: `${(region.bbox[2] - region.bbox[0]) * 100}%`, height: `${(region.bbox[3] - region.bbox[1]) * 100}%`, ...(layoutTextOnly ? regionTextStyle(region) : {}) }"
+            @click.stop="emit('regionSelect', region.id)">
+            <template v-if="layoutTextOnly">
+              <template v-if="region.displayRuns?.length"><span v-for="(run, ri) in region.displayRuns" :key="ri" :style="displayRunStyle(region, run)">{{ displayRunText(region, run) }}</span></template>
+              <table v-else-if="tableRows(region).length" :style="region.columnWidths?.length ? { tableLayout: 'fixed' } : {}"><colgroup v-if="region.columnWidths?.length"><col v-for="(width, ci) in region.columnWidths" :key="ci" :style="{ width: `${width * 100}%` }" /></colgroup><tbody><tr v-for="(row, i) in tableRows(region)" :key="i"><td v-for="(cell, j) in row" :key="j">{{ cell }}</td></tr></tbody></table>
+              <span v-else>{{ region.text || '' }}</span>
+            </template>
+          </button>
+        </div>
         <div class="pdf-source-page__marks" aria-hidden="true">
           <div
             v-for="(mark, i) in marks[page] || []"
@@ -526,6 +623,7 @@ defineExpose({ relocate: () => applyLocate(props.locate) })
 
 .pdf-source-page {
   position: relative;
+  container-type: inline-size;
   isolation: isolate;
   // The PDF canvas stays white even when the surrounding app is dark.
   --app-source-highlight-bg: rgba(250, 204, 75, 0.34);
@@ -545,6 +643,22 @@ defineExpose({ relocate: () => applyLocate(props.locate) })
     inset: 0;
     width: 100%;
     height: 100%;
+  }
+}
+
+.pdf-source-page__regions { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
+.pdf-source-region {
+  position: absolute; box-sizing: border-box; border: 1px solid #16865d;
+  background: transparent; padding: 0; margin: 0; pointer-events: auto; cursor: pointer;
+  min-width: 3px; min-height: 3px;
+  &:hover, &:focus-visible, &.is-selected { background: rgba(22, 134, 93, .12); outline: 2px solid #16865d; outline-offset: 1px; }
+  &.is-warning { border-color: #c17600; }
+  &.is-parsed-text {
+    color: #111; font-family: "Times New Roman", "Songti SC", serif; font-weight: normal;
+    line-height: 1.15; text-align: left; white-space: pre-wrap; overflow: hidden;
+    display: block; overflow-wrap: anywhere; border-radius: 0;
+    table { width: 100%; height: 100%; border-collapse: collapse; font-size: inherit; }
+    td { border: 1px solid #bbb; padding: 1px 2px; vertical-align: top; }
   }
 }
 

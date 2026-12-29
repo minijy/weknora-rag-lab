@@ -519,7 +519,7 @@ func (s *knowledgeService) executeKnowledgeDelete(plan *knowledgeDeletePlan, sin
 				return err
 			}
 		}
-		if prev == types.ParseStatusPending || prev == types.ParseStatusProcessing {
+		if prev == types.ParseStatusPending || prev == types.ParseStatusProcessing || prev == types.ParseStatusFinalizing {
 			inFlightIDs = append(inFlightIDs, knowledge.ID)
 		}
 	}

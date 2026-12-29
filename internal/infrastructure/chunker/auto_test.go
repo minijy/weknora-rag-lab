@@ -90,18 +90,9 @@ func TestAutoKeepsSpecificationModelAndColumnLabels(t *testing.T) {
 	chunks := autoChildren(SplitAutoWithTableParents(text, SplitterConfig{
 		Strategy: StrategyAuto, ChunkSize: 512, ChunkOverlap: 80,
 	}))
-	for _, chunk := range chunks {
-		if chunk.AutoDecision.Strategy != "table_row" {
-			continue
-		}
-		for _, term := range []string{"TEST CONDITIONS", "LM35A, LM35CA: TYP, TESTED LIMIT", "UNIT"} {
-			if !strings.Contains(chunk.ContextHeader, term) {
-				t.Fatalf("missing %q in row context: %s", term, chunk.ContextHeader)
-			}
-		}
-		return
+	if len(chunks) != 1 || chunks[0].AutoDecision.Signal != "markdown_table_complete" || chunks[0].Content != text {
+		t.Fatalf("fitting specification table must retain all original model and column labels: %+v", chunks)
 	}
-	t.Fatal("missing table row")
 }
 
 func TestAutoRoutesMixedSourceAndKeepsLongTableRow(t *testing.T) {

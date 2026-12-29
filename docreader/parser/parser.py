@@ -101,6 +101,11 @@ class Parser:
         )
 
         effective_file_type = _validated_file_type(file_type, content)
+        from docreader.parser.docling_layout import DOCLING_DOCUMENT_TYPES, parse_docling_layout
+        if str(overrides.get('docling_layout', '')).lower() == 'true' and effective_file_type in DOCLING_DOCUMENT_TYPES:
+            if effective_file_type == 'pdf' and str(overrides.get('pdf_force_scanned', '')).lower() == 'true':
+                raise ValueError('Docling conflicts with forced scanned PDF parsing')
+            return parse_docling_layout(content, file_name, effective_file_type)
         cls = self.registry.get_parser_class(engine, effective_file_type)
         logger.info(
             "Creating %s parser instance for %s file",
@@ -149,6 +154,11 @@ class Parser:
         engine = parser_engine or ""
         overrides = engine_overrides or {}
         effective_file_type = _validated_file_type(file_type, content)
+        from docreader.parser.docling_layout import DOCLING_DOCUMENT_TYPES, parse_docling_layout
+        if str(overrides.get('docling_layout', '')).lower() == 'true' and effective_file_type in DOCLING_DOCUMENT_TYPES:
+            if effective_file_type == 'pdf' and str(overrides.get('pdf_force_scanned', '')).lower() == 'true':
+                raise ValueError('Docling conflicts with forced scanned PDF parsing')
+            return ParsedDocumentStream(document=parse_docling_layout(content, file_name, effective_file_type), image_count=0)
         cls = self.registry.get_parser_class(engine, effective_file_type)
         parser = cls(
             file_name=file_name,

@@ -552,10 +552,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		syncExec := router.NewSyncTaskExecutor()
 		must(container.Provide(func() interfaces.TaskEnqueuer { return syncExec }))
 		must(container.Provide(func() *router.SyncTaskExecutor { return syncExec }))
-		// Lite mode: no Redis means no asynq inspector. SyncTaskExecutor
-		// dispatches inline goroutines that the checkpoint-based abort
-		// already handles.
-		must(container.Provide(router.NewNoopTaskInspector))
+		// Lite mode has a real FIFO document queue and cancellable task contexts.
+		// Expose its inspector for progress reporting and deletion cancellation.
+		must(container.Provide(func() interfaces.TaskInspector { return router.NewLiteTaskInspector(syncExec) }))
 		// Even without Redis, background ingestion/enrichment can burst the
 		// worker pool against one provider, so install an in-process governor.
 		must(container.Invoke(registerLiteModelConcurrencyLimiter))

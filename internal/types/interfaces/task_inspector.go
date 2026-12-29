@@ -10,8 +10,8 @@ import (
 // task backend. It is best-effort: implementations may scan a finite
 // number of tasks per call and return whatever count they could
 // affect. Lite mode (no Redis) ships a no-op implementation because
-// SyncTaskExecutor dispatches inline goroutines that cannot be
-// dequeued before they start.
+// SyncTaskExecutor uses a local FIFO and exposes cancellable queued/active
+// tasks through the same interface.
 //
 // Use cases today: user-initiated cancel of an in-progress knowledge
 // parse, which must remove downstream multimodal / post-process /

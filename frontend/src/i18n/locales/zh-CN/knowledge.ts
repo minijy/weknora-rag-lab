@@ -1763,7 +1763,7 @@ export default {
     allTags: '全部标签',
     parseStatusFilter: '解析状态',
     allParseStatuses: '全部状态',
-    parseStatusPending: '等待中',
+    parseStatusPending: '排队中',
     parseStatusProcessing: '处理中',
     parseStatusCompleted: '已完成',
     parseStatusFinalizing: '整理优化中',

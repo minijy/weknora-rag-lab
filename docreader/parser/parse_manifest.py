@@ -72,8 +72,8 @@ def _classify(text: str) -> tuple[str, str, str, list[ParseIssue]]:
 
 def _segments(content: str) -> list[tuple[int, int]]:
     """Split on blank lines, while keeping adjacent Markdown table rows together."""
-    matches = list(re.finditer(r"\S(?:[\s\S]*?\S)?(?=\n\s*\n|\s*\Z)", content))
-    return [(m.start(), m.end()) for m in matches]
+    matches = re.finditer(r"\S[\s\S]*?(?=\n[ \t]*\n|\Z)", content)
+    return [(m.start(), m.start() + len(m.group().rstrip())) for m in matches]
 
 
 def _atomic_segments(content: str) -> list[tuple[int, int]]:

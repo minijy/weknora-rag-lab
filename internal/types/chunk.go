@@ -226,7 +226,7 @@ func (c *Chunk) EmbeddingContent() string {
 	if c == nil {
 		return ""
 	}
-	body := strings.TrimSpace(c.Content)
+	body := AppendLinkedFootnotes(strings.TrimSpace(c.Content), c.Metadata)
 	if c.ContextHeader == "" {
 		return body
 	}

@@ -571,6 +571,7 @@ func (s *knowledgeService) processChunks(ctx context.Context,
 	kb *types.KnowledgeBase, knowledge *types.Knowledge, chunks []types.ParsedChunk,
 	opts ...ProcessChunksOptions,
 ) error {
+	attachPDFFootnotes(chunks)
 	// Get options
 	var options ProcessChunksOptions
 	if len(opts) > 0 {
@@ -4781,6 +4782,16 @@ func (s *knowledgeService) convert(
 	}
 
 	parserEngine := eff.ChunkingConfig.ResolveParserEngine(fileType)
+	doclingType := strings.ToLower(fileType)
+	switch doclingType {
+	case "pdf", "docx", "pptx", "xlsx", "html", "htm", "md", "markdown", "csv":
+		if mergedOverrides["docling_layout"] == "true" {
+			parserEngine = "builtin"
+		}
+	}
+	if strings.EqualFold(fileType, "pdf") && mergedOverrides["pdf_docling_layout"] == "true" {
+		parserEngine = "builtin"
+	}
 	if isURL {
 		parserEngine = eff.ChunkingConfig.ResolveParserEngine("url")
 	}

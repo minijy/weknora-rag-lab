@@ -398,7 +398,7 @@ func mergeExtractConfig(base types.ExtractConfig, override *types.ExtractConfig)
 func validateUploadParserOptions(options map[string]string) error {
 	for key := range options {
 		switch key {
-		case "pdf_force_scanned", xlsxFirstRowAsHeaderOverride, "xlsx_percent_as_text",
+		case "docling_layout", "pdf_docling_layout", "pdf_force_scanned", xlsxFirstRowAsHeaderOverride, "xlsx_percent_as_text",
 			"mineru_enable_formula", "mineru_enable_table", "mineru_enable_ocr",
 			"mineru_parse_method", "mineru_language",
 			"mineru_cloud_enable_formula", "mineru_cloud_enable_table", "mineru_cloud_enable_ocr",

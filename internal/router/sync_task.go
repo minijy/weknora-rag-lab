@@ -20,12 +20,16 @@ import (
 	"go.uber.org/dig"
 )
 
-// SyncTaskExecutor executes tasks synchronously (in a goroutine) without Redis.
+// SyncTaskExecutor runs cancellable tasks without Redis; document and
+// enrichment work each use an independent FIFO lane.
 // Used in Lite mode as a drop-in replacement for *asynq.Client.
 type SyncTaskExecutor struct {
 	mu         sync.RWMutex
 	handlers   map[string]func(context.Context, *asynq.Task) error
 	pendingIDs map[string]struct{}
+	liveTasks  map[*liteQueuedTask]struct{}
+	lanes      map[string][]*liteQueuedTask
+	busy       map[string]bool
 	closed     bool
 	stopCh     chan struct{}
 	wg         sync.WaitGroup
@@ -51,6 +55,9 @@ func (e *SyncTaskExecutor) StopWithin(timeout time.Duration) {
 	e.mu.Lock()
 	if !e.closed {
 		e.closed = true
+		for task := range e.liveTasks {
+			task.cancel()
+		}
 		if e.stopCh != nil {
 			close(e.stopCh)
 		}
@@ -190,7 +197,7 @@ func (o syncTaskOptions) attemptContext(ctx context.Context) (context.Context, c
 }
 
 // Enqueue satisfies interfaces.TaskEnqueuer.
-// Instead of queuing to Redis, it dispatches the task to a goroutine.
+// Instead of Redis, a local FIFO lane admits bounded document/enrichment work.
 // Supports ProcessIn / ProcessAt (delay), MaxRetry, Timeout, Deadline and TaskID for
 // parity with asynq, whether they were given here or to asynq.NewTask.
 func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asynq.TaskInfo, error) {
@@ -229,11 +236,11 @@ func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asy
 	if e.stopCh == nil {
 		e.stopCh = make(chan struct{})
 	}
-	stopCh := e.stopCh
 	onFinalFailure := e.onFinalFailure
 	// Add to WaitGroup while holding e.mu and e.closed==false so StopWithin's
 	// wg.Wait() can never race a concurrent Enqueue's wg.Add(1).
 	e.wg.Add(1)
+	queued := e.queueLiteTaskLocked(task)
 	e.mu.Unlock()
 
 	info := &asynq.TaskInfo{
@@ -244,6 +251,15 @@ func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asy
 
 	go func() {
 		defer e.wg.Done()
+		defer e.finishLiteTask(queued)
+		select {
+		case <-queued.ctx.Done():
+			return
+		case <-queued.ready:
+		}
+		if queued.ctx.Err() != nil {
+			return
+		}
 		if idKey != "" {
 			defer func() {
 				e.mu.Lock()
@@ -252,7 +268,7 @@ func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asy
 			}()
 		}
 		if options.delay > 0 {
-			if !sleepOrStop(options.delay, stopCh) {
+			if !sleepOrStop(options.delay, queued.ctx.Done()) {
 				return
 			}
 		}
@@ -260,7 +276,7 @@ func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asy
 		// Tag as a background worker execution so the per-model concurrency
 		// governor throttles Lite-mode ingestion/enrichment LLM calls, mirroring
 		// the asynq backgroundTaskMiddleware in the Redis path.
-		ctx := types.WithBackgroundTask(context.Background())
+		ctx := types.WithBackgroundTask(queued.ctx)
 		start := time.Now()
 		logger.Infof(ctx, "[SyncTask] Executing task type=%s id=%s", task.Type(), taskID)
 
@@ -274,7 +290,7 @@ func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asy
 				}
 				logger.Infof(ctx, "[SyncTask] Retrying task type=%s id=%s attempt=%d/%d backoff=%s",
 					task.Type(), taskID, attempt, maxRetry, backoff)
-				if !sleepOrStop(backoff, stopCh) {
+				if !sleepOrStop(backoff, queued.ctx.Done()) {
 					return
 				}
 			}
@@ -284,6 +300,9 @@ func (e *SyncTaskExecutor) Enqueue(task *asynq.Task, opts ...asynq.Option) (*asy
 			// An unrecovered panic here would take down the whole process.
 			lastErr = asynqdl.CallRecovered(attemptCtx, task, handler)
 			cancel()
+			if queued.ctx.Err() != nil {
+				return
+			}
 			if lastErr == nil {
 				logger.Infof(ctx, "[SyncTask] Task completed type=%s id=%s elapsed=%v",
 					task.Type(), taskID, time.Since(start))

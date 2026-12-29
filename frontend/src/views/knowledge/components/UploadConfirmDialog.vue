@@ -197,6 +197,15 @@
                       :parser-engine-rules="uiState.chunkingConfig.parserEngineRules"
                       @update:parser-engine-rules="handleParserEngineRulesUpdate"
                     />
+                    <div v-if="hasDoclingDocuments" class="kb-settings-block">
+                      <div class="setting-row">
+                        <div class="setting-info">
+                          <label>使用 Docling 解析（实验）</label>
+                          <p class="desc">适用于 PDF、DOCX、PPTX、XLSX、HTML、Markdown 和 CSV。PDF 侧重复杂版面；其他格式提取标题、段落和表格结构。仅应用于本次提交中支持的文件，默认关闭，可能更慢，效果请与原件核对。扫描 PDF 请使用原有扫描模式；Office 与网页不保证还原页面坐标，本轮仅提取文字和表格，内嵌图片不提取。图片文件及音频沿用原流程。</p>
+                        </div>
+                        <div class="setting-control"><t-switch v-model="uiState.pdfDoclingLayout" :disabled="hasPdf && uiState.pdfForceScanned" size="medium" /></div>
+                      </div>
+                    </div>
                     <div v-if="hasPdf" class="kb-settings-block">
                       <div class="settings-group">
                         <div class="setting-row">
@@ -205,7 +214,7 @@
                             <p class="desc">{{ t('uploadConfirm.pdfForceScanned.description') }}</p>
                           </div>
                           <div class="setting-control">
-                            <t-switch v-model="uiState.pdfForceScanned" size="medium" />
+                            <t-switch v-model="uiState.pdfForceScanned" :disabled="uiState.pdfDoclingLayout" size="medium" />
                           </div>
                         </div>
                       </div>
@@ -757,6 +766,7 @@ interface UploadUIState {
     customInstructions?: string
   }
   graphEnabled: boolean
+  pdfDoclingLayout: boolean
   pdfForceScanned: boolean
 }
 
@@ -978,6 +988,7 @@ const batchFileExts = computed(() => {
   return [...set]
 })
 
+const hasDoclingDocuments = computed(() => batchFileExts.value.some(ext => ['pdf', 'docx', 'pptx', 'xlsx', 'html', 'htm', 'md', 'markdown', 'csv'].includes(ext)))
 const hasPdf = computed(() => batchFileExts.value.includes('pdf'))
 
 const chunkingStrategyOptions = computed(() => [
@@ -1128,6 +1139,7 @@ function getSectionNavStatus(
         status: t('uploadConfirm.summaryTagsCount', { count: selectedTagIds.value.length }),
       }
     case 'parser':
+      if (uiState.value.pdfDoclingLayout && hasDoclingDocuments.value) return { status: 'Docling 解析（实验）', statusTone: 'warning' }
       if (uiState.value.pdfForceScanned && hasPdf.value) {
         return { status: t('uploadConfirm.summaryParserForceScanned') }
       }
@@ -1262,6 +1274,7 @@ function createDefaultUIState(): UploadUIState {
       customInstructions: '',
     },
     graphEnabled: false,
+    pdfDoclingLayout: false,
     pdfForceScanned: false,
   }
 }
@@ -1323,6 +1336,7 @@ function initFromKbInfo(kb: any) {
       customInstructions: kb.extract_config?.custom_instructions || '',
     },
     graphEnabled: kb.indexing_strategy?.graph_enabled ?? false,
+    pdfDoclingLayout: false,
     pdfForceScanned: false,
   }
   // 拉取后端属性注册表，驱动属性面板的动态渲染（已有 kbId）。
@@ -1405,6 +1419,9 @@ function buildProcessOverrides(): KnowledgeProcessOverrides {
     ),
   )
 
+  if (state.pdfDoclingLayout && hasDoclingDocuments.value) {
+    overrides.parser_engine_overrides = { docling_layout: 'true' }
+  }
   if (state.pdfForceScanned) {
     overrides.parser_engine_overrides = {
       pdf_force_scanned: 'true',
@@ -1417,6 +1434,7 @@ function buildProcessOverrides(): KnowledgeProcessOverrides {
 function applyOverridesToState(o?: KnowledgeProcessOverrides | null) {
   if (!o) return
   const s = uiState.value
+  s.pdfDoclingLayout = o.parser_engine_overrides?.docling_layout === 'true' || o.parser_engine_overrides?.pdf_docling_layout === 'true'
   if (o.summary_enabled != null) s.summaryEnabled = Boolean(llmModelId.value) && o.summary_enabled
   const cc = o.chunking_config
   if (cc) {
