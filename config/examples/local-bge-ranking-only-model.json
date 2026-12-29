@@ -1,0 +1,14 @@
+{
+  "id": "local-bge-v2-m3-ranking-only",
+  "name": "BAAI/bge-reranker-v2-m3-int8",
+  "type": "Rerank",
+  "source": "remote",
+  "parameters": {
+    "provider": "openai",
+    "base_url": "http://127.0.0.1:18442/v1",
+    "api_key": "local",
+    "extra_config": {
+      "rerank_score_policy": "ranking_only"
+    }
+  }
+}

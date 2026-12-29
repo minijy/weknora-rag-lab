@@ -1,0 +1,17 @@
+{
+  "name": "intfloat/multilingual-e5-small",
+  "type": "Embedding",
+  "source": "remote",
+  "parameters": {
+    "provider": "openai",
+    "base_url": "http://127.0.0.1:18382/v1",
+    "api_key": "local",
+    "embedding_parameters": {"dimension": 384},
+    "spec": {
+      "compat": {
+        "input_type_field": "input_type",
+        "input_type_values": {"query": "query", "document": "document"}
+      }
+    }
+  }
+}

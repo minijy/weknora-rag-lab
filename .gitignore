@@ -1,0 +1,100 @@
+# 忽略所有隐藏文件和目录
+.*
+# 但不忽略特定隐藏文件和目录
+!.env.example
+!.gitignore
+!.github/
+
+# 敏感文件
+*.pem
+*_key
+*_secret
+*.key
+*.crt
+
+# IDE和编辑器文件
+*.swp
+*.swo
+
+# 构建和依赖文件
+node_modules/
+/dist/
+/build/
+*.log
+
+# 临时文件
+tmp/
+temp/
+logs/
+*.pid
+
+WeKnora
+WeKnora-lite
+cmd/desktop/build/bin/
+/models/
+test/data/mswag.txt
+data/files/
+data/weknora.db
+data/weknora.db-wal
+data/weknora.db-shm
+skills-lock.json
+
+web/
+
+**/__pycache__
+/scripts/scale_dev_jobs.sh
+/server
+frontend/.vite
+frontend/chrome-extension/
+WeKnora-Chrome-Extension
+packages/protoc-3.19.4-linux-x86_64.zip
+
+Claude.md
+
+# 本地测试脚本
+configure-ollama.sh
+fix-docker.sh
+
+# WeChat Mini Program local/private configuration
+miniprogram/project.private.config.json
+
+# Staging dir for the Docker sandbox self-check probe (removed after each run)
+.weknora-sandbox-check-*
+
+# Locally built BrowserSkill runtime and extension bundles
+/artifacts/browserskill/
+
+# Personal deployments, credentials and local evaluation artifacts
+.env
+.env.*
+!.env.example
+!.env.lite.example
+!.env.*.example
+!.dockerignore
+!.gitattributes
+config/models.json
+config/builtin_models.yaml
+runtime/
+outputs/
+work/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.sse
+*.safetensors
+*.onnx
+*.pt
+*.pth
+*.p12
+*.pfx
+credentials*.json
+runtime-secrets.json
+auth.json
+*_secret.json
+/docreader/.venv/
+/website-docs/public/
+/website-docs/homepage/
+/website-docs/node_modules/
+/testdata/production_rag_freeze_*/

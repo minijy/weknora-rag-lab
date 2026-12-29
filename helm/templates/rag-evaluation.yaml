@@ -1,0 +1,70 @@
+{{- if .Values.app.scheduledEvaluation.enabled }}
+{{- $dataset := required "app.scheduledEvaluation.datasetID must reference a frozen evaluation dataset" .Values.app.scheduledEvaluation.datasetID }}
+{{- if eq $dataset "default" }}
+{{- fail "app.scheduledEvaluation.datasetID must reference a frozen evaluation dataset" }}
+{{- end }}
+{{- $name := printf "%s-rag-evaluation" (include "weknora.fullname" . | trunc 37 | trimSuffix "-") }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+data:
+  evaluate.py: |-
+{{ .Files.Get "files/evaluate.py" | indent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}
+spec:
+  schedule: {{ .Values.app.scheduledEvaluation.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ .Values.app.scheduledEvaluation.timeoutSeconds | int | add 60 }}
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          containers:
+            - name: evaluation
+              image: {{ .Values.app.scheduledEvaluation.image | quote }}
+              command: ["python", "-B", "/opt/evaluation/evaluate.py"]
+              securityContext:
+                allowPrivilegeEscalation: false
+                runAsNonRoot: true
+                runAsUser: 65532
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              env:
+                - name: WEKNORA_EVAL_BASE_URL
+                  value: {{ required "app.scheduledEvaluation.baseURL is required" .Values.app.scheduledEvaluation.baseURL | quote }}
+                - name: WEKNORA_EVAL_DATASET_ID
+                  value: {{ $dataset | quote }}
+                - name: WEKNORA_EVAL_TIMEOUT_SECONDS
+                  value: {{ .Values.app.scheduledEvaluation.timeoutSeconds | quote }}
+                - name: WEKNORA_EVAL_API_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ required "app.scheduledEvaluation.secretName is required" .Values.app.scheduledEvaluation.secretName | quote }}
+                      key: {{ .Values.app.scheduledEvaluation.secretKey | quote }}
+              resources:
+                requests:
+                  cpu: 20m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 96Mi
+              volumeMounts:
+                - name: runner
+                  mountPath: /opt/evaluation
+                  readOnly: true
+          volumes:
+            - name: runner
+              configMap:
+                name: {{ $name }}
+{{- end }}

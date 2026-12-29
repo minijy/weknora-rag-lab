@@ -1,0 +1,46 @@
+{{- if and .Values.app.enabled .Values.app.monitoring.prometheusRules.enabled }}
+{{- $job := required "app.monitoring.prometheusRules.scrapeJob is required" .Values.app.monitoring.prometheusRules.scrapeJob }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "weknora.fullname" . }}-rag-alerts
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "weknora.componentLabels" (dict "component" "app" "context" .) | nindent 4 }}
+spec:
+  groups:
+    - name: {{ include "weknora.fullname" . }}-rag
+      rules:
+        - alert: WeKnoraRAGHighLatency
+          expr: histogram_quantile(0.95, sum by (le) (rate(weknora_rag_query_duration_seconds_bucket{job={{ $job | quote }}}[5m]))) > 2
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: Ordinary RAG answer P95 is above 2 seconds
+        - alert: WeKnoraRAGHighErrorRate
+          expr: >-
+            sum(rate(weknora_rag_requests_total{job={{ $job | quote }},status="error"}[5m]))
+            / sum(rate(weknora_rag_requests_total{job={{ $job | quote }}}[5m])) > 0.01
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: Ordinary RAG terminal error rate is above 1 percent
+        - alert: WeKnoraRAGLowCacheHitRate
+          expr: >-
+            (sum(rate(weknora_rag_stage_duration_seconds_count{job={{ $job | quote }},stage="semantic_cache",status=~"hit|semantic_hit"}[5m])) or vector(0))
+            / sum(rate(weknora_rag_stage_duration_seconds_count{job={{ $job | quote }},stage="semantic_cache"}[5m])) < 0.5
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: Semantic answer cache hit rate is below 50 percent
+        - alert: WeKnoraRAGHighAnswerTokenUsage
+          expr: sum(increase(weknora_rag_answer_tokens_total{job={{ $job | quote }}}[1h])) > 1000000
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: Ordinary RAG used over one million answer-model tokens in an hour
+{{- end }}

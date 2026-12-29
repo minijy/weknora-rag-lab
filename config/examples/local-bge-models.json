@@ -1,0 +1,36 @@
+[
+  {
+    "id": "local-bge-m3-1024",
+    "name": "BAAI/bge-m3",
+    "type": "Embedding",
+    "source": "remote",
+    "parameters": {
+      "provider": "openai",
+      "base_url": "http://127.0.0.1:18442/v1",
+      "api_key": "local",
+      "embedding_parameters": {
+        "dimension": 1024
+      },
+      "spec": {
+        "compat": {
+          "input_type_field": "input_type",
+          "input_type_values": {
+            "query": "query",
+            "document": "document"
+          }
+        }
+      }
+    }
+  },
+  {
+    "id": "local-bge-v2-m3-int8",
+    "name": "BAAI/bge-reranker-v2-m3-int8",
+    "type": "Rerank",
+    "source": "remote",
+    "parameters": {
+      "provider": "openai",
+      "base_url": "http://127.0.0.1:18442/v1",
+      "api_key": "local"
+    }
+  }
+]

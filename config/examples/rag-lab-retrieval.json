@@ -1,0 +1,12 @@
+{
+  "embedding_top_k": 30,
+  "vector_threshold": 0.2,
+  "keyword_threshold": 0.3,
+  "rerank_top_k": 30,
+  "rerank_threshold": 0.3,
+  "rerank_model_id": "",
+  "rrf_k": 60,
+  "rrf_vector_weight": 0.7,
+  "rrf_keyword_weight": 0.3,
+  "query_bias_enabled": false
+}

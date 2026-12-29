@@ -1,0 +1,53 @@
+{{- if and .Values.app.enabled .Values.app.autoscaling.enabled }}
+{{- $hpa := .Values.app.autoscaling }}
+{{- $files := .Values.dataFiles.persistence }}
+{{- if or (lt (int $hpa.minReplicas) 1) (lt (int $hpa.maxReplicas) (int $hpa.minReplicas)) }}
+{{- fail "app.autoscaling requires 1 <= minReplicas <= maxReplicas" }}
+{{- end }}
+{{- if and (gt (int $hpa.maxReplicas) 1) (or (and $files.enabled (not (has "ReadWriteMany" $files.accessModes))) (and (eq .Values.app.env.STORAGE_TYPE "local") (not $files.enabled))) }}
+{{- fail "app.autoscaling requires ReadWriteMany for a mounted data-files claim, or non-local storage without a claim" }}
+{{- end }}
+{{- if and (gt (int $hpa.maxReplicas) 1) (ne .Values.app.env.STREAM_MANAGER_TYPE "redis") }}
+{{- fail "app.autoscaling requires Redis-backed stream state when scaling beyond one replica" }}
+{{- end }}
+{{- $requests := .Values.app.resources.requests | default dict }}
+{{- if or (not $requests.cpu) (not $requests.memory) }}
+{{- fail "app.autoscaling requires CPU and memory resource requests" }}
+{{- end }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "weknora.fullname" . }}-app
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "weknora.componentLabels" (dict "component" "app" "context" .) | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "weknora.fullname" . }}-app
+  minReplicas: {{ $hpa.minReplicas }}
+  maxReplicas: {{ $hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ $hpa.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ $hpa.targetMemoryUtilizationPercentage }}
+    {{- if $hpa.queryLatency.enabled }}
+    - type: Pods
+      pods:
+        metric:
+          name: {{ required "app.autoscaling.queryLatency.metricName is required" $hpa.queryLatency.metricName | quote }}
+        target:
+          type: AverageValue
+          averageValue: {{ required "app.autoscaling.queryLatency.targetAverageValue is required" $hpa.queryLatency.targetAverageValue | quote }}
+    {{- end }}
+{{- end }}
