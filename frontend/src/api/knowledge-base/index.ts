@@ -339,6 +339,8 @@ export function createKnowledgeBase(data: {
   // backend is bound by the server at creation time.
   storage_backend_id?: string;
   vlm_config?: {
+    ocr_provider?: string;
+    ocr_model_id?: string;
     enabled: boolean;
     model_id?: string;
     description_language?: string;

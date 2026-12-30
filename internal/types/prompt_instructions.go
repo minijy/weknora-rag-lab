@@ -50,6 +50,9 @@ func ValidateKnowledgeBasePromptInstructions(kb *KnowledgeBase) error {
 	if kb == nil {
 		return nil
 	}
+	if err := kb.VLMConfig.ValidateOCRProvider(); err != nil {
+		return err
+	}
 	fields := map[string]string{
 		"table metadata instructions": kb.ChunkingConfig.TableMetadataInstructions,
 		"image instructions":          kb.VLMConfig.CustomInstructions,
@@ -73,6 +76,9 @@ func ValidateKnowledgeBasePromptInstructions(kb *KnowledgeBase) error {
 // ValidateEffectiveProcessPromptInstructions checks length limits on the
 // merged per-upload effective config.
 func ValidateEffectiveProcessPromptInstructions(eff EffectiveProcessConfig) error {
+	if err := eff.VLMConfig.ValidateOCRProvider(); err != nil {
+		return err
+	}
 	fields := map[string]string{
 		"table metadata instructions":      eff.ChunkingConfig.TableMetadataInstructions,
 		"image instructions":               eff.VLMConfig.CustomInstructions,

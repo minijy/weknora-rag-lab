@@ -347,6 +347,7 @@ export default {
     description: 'ローカルのOllamaやリモートAPIなど、さまざまな種類のAIモデルを管理します',
     moreActions: 'その他の操作',
     typeShort: {
+      ocr: 'OCR',
       chat: 'チャット',
       embedding: '埋め込み',
       rerank: 'リランク',
@@ -424,6 +425,7 @@ export default {
       openConfiguration: '設定を開く',
       truncated: '{total}件中の最初の{shown}件を表示',
       bindings: {
+        ocr_model: 'OCR service',
         embedding_model: '埋め込みモデル',
         summary_model: '要約モデル',
         question_model: '質問生成モデル',

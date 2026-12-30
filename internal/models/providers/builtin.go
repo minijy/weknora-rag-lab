@@ -9,6 +9,8 @@ func Builtins() []*Definition {
 		newAnthropicProvider(),
 		newAzureOpenaiProvider(),
 		newCohereProvider(),
+		newPaddleOCRProvider(),
+		newHTTPOCRProvider(),
 		newDeepseekProvider(),
 		newGeminiProvider(),
 		newGenericProvider(),

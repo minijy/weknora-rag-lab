@@ -743,3 +743,10 @@ export function resolveModelCatalog(params: ResolveModelCatalogParams): Promise<
             });
     });
 }
+
+export async function checkOCRModel(modelConfig: {
+    modelName: string; baseUrl: string; apiKey?: string; provider?: string; modelId?: string;
+} & BaseModelTestPayload): Promise<{ available: boolean; message?: string }> {
+    const response: any = await post('/api/v1/initialization/ocr/check', modelConfig)
+    return response.data || {}
+}

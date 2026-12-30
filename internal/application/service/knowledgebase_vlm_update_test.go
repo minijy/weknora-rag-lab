@@ -288,3 +288,38 @@ func TestUpdateKnowledgeBaseMixedVLMKeepsManagedModel(t *testing.T) {
 	assert.Empty(t, kb.VLMConfig.ModelName)
 	assert.Empty(t, kb.VLMConfig.BaseURL)
 }
+
+func TestUpdateKnowledgeBasePersistsOCRProvider(t *testing.T) {
+	repo := newFakeKBRepo()
+	repo.rows["kb-1"] = &types.KnowledgeBase{ID: "kb-1", TenantID: 1}
+	svc := newVLMUpdateService(repo)
+	for _, provider := range []string{"paddleocr", "http", "vlm"} {
+		kb, err := svc.UpdateKnowledgeBase(context.Background(), "kb-1", "n", "d", nil, &types.VLMConfig{Enabled: true, ModelID: "vlm-1", OCRProvider: provider})
+		require.NoError(t, err)
+		assert.Equal(t, provider, kb.VLMConfig.OCRProvider)
+	}
+	_, err := svc.UpdateKnowledgeBase(context.Background(), "kb-1", "n", "d", nil, &types.VLMConfig{Enabled: true, ModelID: "vlm-1", OCRProvider: "typo"})
+	require.Error(t, err)
+}
+
+func TestUpdateKnowledgeBaseOCRModelReference(t *testing.T) {
+	repo := newFakeKBRepo()
+	repo.rows["kb-1"] = &types.KnowledgeBase{ID: "kb-1", TenantID: 1}
+	svc := newVLMUpdateService(repo)
+	svc.modelService.(*vlmUpdateModelService).models["ocr-1"] = &types.Model{ID: "ocr-1", Type: types.ModelTypeOCR}
+	cfg := &types.VLMConfig{Enabled: true, ModelID: "vlm-1", OCRProvider: "model", OCRModelID: "ocr-1"}
+	kb, err := svc.UpdateKnowledgeBase(context.Background(), "kb-1", "n", "d", nil, cfg)
+	require.NoError(t, err)
+	assert.Equal(t, "ocr-1", kb.VLMConfig.OCRModelID)
+	cfg.ModelID = ""
+	kb, err = svc.UpdateKnowledgeBase(context.Background(), "kb-1", "n", "d", nil, cfg)
+	require.NoError(t, err)
+	require.True(t, kb.IsMultimodalEnabled())
+	require.Empty(t, kb.VLMConfig.ModelID)
+	cfg.OCRModelID = "chat-1"
+	_, err = svc.UpdateKnowledgeBase(context.Background(), "kb-1", "n", "d", nil, cfg)
+	require.Error(t, err)
+	cfg.OCRModelID = "missing"
+	_, err = svc.UpdateKnowledgeBase(context.Background(), "kb-1", "n", "d", nil, cfg)
+	require.Error(t, err)
+}

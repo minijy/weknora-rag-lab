@@ -93,7 +93,7 @@
               <span class="source-option__label">{{ $t('model.editor.sourceRemote') }}</span>
             </button>
             <button
-              v-if="activeModelType !== 'rerank'"
+              v-if="activeModelType !== 'rerank' && activeModelType !== 'ocr'"
               type="button"
               class="source-option"
               :class="{ 'is-active': formData.source === 'local', 'is-disabled': ollamaServiceStatus === false }"
@@ -472,7 +472,7 @@
       </template>
 
       <!-- Section 3 — 高级选项（仅在有内容时渲染，避免空 section 出现底部分隔线） -->
-      <section v-if="['embedding', 'chat', 'vllm'].includes(activeModelType) || formData.source === 'remote'" class="setting-drawer__section">
+      <section v-if="['embedding', 'chat', 'vllm', 'ocr'].includes(activeModelType) || formData.source === 'remote'" class="setting-drawer__section">
         <h4 class="setting-drawer__section-title">{{ $t('model.editor.sectionAdvanced') }}</h4>
 
         <!-- Embedding 专用：维度 -->
@@ -541,7 +541,7 @@
           are gated by the governor (see internal/models/limiter), so we surface
           it just for those three. 0 = fall back to the global default.
         -->
-        <div v-if="['embedding', 'chat', 'vllm'].includes(activeModelType)" class="form-item">
+        <div v-if="['embedding', 'chat', 'vllm', 'ocr'].includes(activeModelType)" class="form-item">
           <label class="form-label">{{ $t('model.editor.maxConcurrencyLabel') }}</label>
           <t-input v-model.number="formData.maxConcurrency" type="number" :min="0" :max="4096"
             :placeholder="$t('model.editor.maxConcurrencyPlaceholder')" />
@@ -552,7 +552,7 @@
           高级：协议覆盖 / 远端模型名 / 目录 compat 覆盖，以及仅旧数据才显示的
           thinking_control 兼容选择。默认折叠，绝大多数用户无需触碰。
         -->
-        <template v-if="formData.source === 'remote' && formData.provider !== 'weknoracloud'">
+        <template v-if="formData.source === 'remote' && formData.provider !== 'weknoracloud' && activeModelType !== 'ocr'">
           <button type="button" class="advanced-toggle" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
             <t-icon name="chevron-right" class="toggle-arrow" :class="{ open: advancedOpen }" />
             <span>{{ $t('model.editor.advanced.toggle') }}</span>
@@ -619,7 +619,7 @@
 import { ref, watch, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { MessagePlugin, DialogPlugin } from 'tdesign-vue-next'
 import {
-  checkOllamaModels, checkRemoteModel, testEmbeddingModel, checkRerankModel, checkASRModel, listOllamaModels,
+  checkOllamaModels, checkRemoteModel, testEmbeddingModel, checkRerankModel, checkASRModel, checkOCRModel, listOllamaModels,
   downloadOllamaModel, getDownloadProgress, checkOllamaStatus, resolveModelCatalog,
   type OllamaModelInfo, type ModelProviderOption, type ModelProviderExtraField,
   type ModelProviderExtraFieldOption, type ModelCatalogEntry,
@@ -723,7 +723,7 @@ const LEGACY_THINKING_CONTROL_VALUES = ['none', 'enable_thinking', 'thinking_typ
 /** Keys of extra_config that are edited by dedicated controls, not the generic renderer. */
 const RESERVED_EXTRA_CONFIG_KEYS = new Set(['thinking_control'])
 
-type EditorModelType = 'chat' | 'embedding' | 'rerank' | 'vllm' | 'asr'
+type EditorModelType = 'chat' | 'embedding' | 'rerank' | 'vllm' | 'asr' | 'ocr'
 
 interface Props {
   visible: boolean
@@ -762,6 +762,7 @@ const modelTypeChoices = computed(() => ([
   { value: 'rerank' as const, label: t('modelSettings.typeShort.rerank'), icon: 'filter-sort' },
   { value: 'vllm' as const, label: t('modelSettings.typeShort.vllm'), icon: 'image' },
   { value: 'asr' as const, label: t('modelSettings.typeShort.asr'), icon: 'sound' },
+  { value: 'ocr' as const, label: t('ocrSettings.type'), icon: 'scan' },
 ]))
 
 // 厂商列表完全来自后端目录（store 按模型类型缓存）；前端不再维护任何厂商表。
@@ -1173,6 +1174,7 @@ const modelTypeIcon = computed(() => {
     rerank: 'filter-sort',
     vllm: 'image',
     asr: 'sound',
+    ocr: 'scan',
   }
   return map[activeModelType.value] || 'setting'
 })
@@ -1322,7 +1324,7 @@ const formData = ref<ModelFormData>({
   id: '',
   name: '',
   source: 'remote',
-  provider: 'generic',
+  provider: activeModelType.value === 'ocr' ? 'paddleocr' : 'generic',
   modelName: '',
   displayName: '',
   baseUrl: '',
@@ -1399,12 +1401,14 @@ watch(
 
 // 获取弹窗描述文字
 const getModalDescription = () => {
+ if(activeModelType.value==='ocr') return t('ocrSettings.description')
   const key = `model.editor.description.${activeModelType.value}` as const
   return t(key) || t('model.editor.description.default')
 }
 
 // 获取模型名称占位符
 const getModelNamePlaceholder = () => {
+ if(activeModelType.value==='ocr') return 'PP-OCR'
   const catalogModel = catalogEntries.value[0]
   if (formData.value.source === 'remote' && catalogModel) return catalogModel.id
   if (activeModelType.value === 'vllm') {
@@ -1421,6 +1425,7 @@ const getModelNamePlaceholder = () => {
 }
 
 const getBaseUrlPlaceholder = () => {
+ if(activeModelType.value==='ocr') return 'http://localhost:8080/ocr'
   if (activeModelType.value === 'vllm') {
     return t('model.editor.baseUrlPlaceholderVllm')
   }
@@ -1607,7 +1612,7 @@ const resetForm = () => {
     id: generateId(),
     name: '', // 保留字段但不使用，保存时用 modelName
     source: 'remote',
-    provider: 'generic',
+    provider: activeModelType.value === 'ocr' ? 'paddleocr' : 'generic',
     modelName: '',
     displayName: '',
     baseUrl: '',
@@ -1984,6 +1989,12 @@ const checkRemoteAPI = async () => {
           ...extraPayload,
           extraConfig,
         })
+        break
+
+      case 'ocr':
+        result = await checkOCRModel({ modelName: formData.value.modelName, baseUrl: formData.value.baseUrl || '',
+          apiKey: formData.value.apiKey || '', provider: formData.value.provider,
+          ...idPayload, ...headerPayload, ...extraPayload, extraConfig })
         break
 
       case 'asr':

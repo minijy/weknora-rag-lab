@@ -382,7 +382,16 @@
                         </div>
                         <div v-if="uiState.multimodalConfig.enabled" class="setting-row">
                           <div class="setting-info">
-                            <label>{{ t('knowledgeEditor.advanced.multimodal.vllmLabel') }} <span class="required">*</span></label>
+                            <label>{{ t('ocrSettings.providerLabel') }}</label>
+                            <p class="desc">{{ t('ocrSettings.providerHelp') }}</p>
+                          </div>
+                          <div class="setting-control">
+                            <OcrProviderSelect v-model="uiState.multimodalConfig.ocrProvider" v-model:model-id="uiState.multimodalConfig.ocrModelId" :models="allModels" />
+                          </div>
+                        </div>
+                        <div v-if="uiState.multimodalConfig.enabled" class="setting-row">
+                          <div class="setting-info">
+                            <label>{{ t('knowledgeEditor.advanced.multimodal.vllmLabel') }} <span v-if="!ocrOnly" class="required">*</span></label>
                             <p class="desc">{{ t('knowledgeEditor.advanced.multimodal.vllmDescription') }}</p>
                           </div>
                           <div class="setting-control">
@@ -674,6 +683,8 @@
 </template>
 
 <script setup lang="ts">
+import { canRunOCROnly } from '@/utils/imageProcessingConfig'
+import OcrProviderSelect from '@/components/OcrProviderSelect.vue'
 import { ref, computed, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { MessagePlugin } from 'tdesign-vue-next'
@@ -747,7 +758,7 @@ interface ChunkingUIConfig {
 interface UploadUIState {
   summaryEnabled: boolean
   chunkingConfig: ChunkingUIConfig
-  multimodalConfig: { enabled: boolean; vllmModelId: string; descriptionLanguage?: string; customInstructions?: string }
+  multimodalConfig: { enabled: boolean; vllmModelId: string; ocrProvider: string; ocrModelId: string; descriptionLanguage?: string; customInstructions?: string }
   // The image pipeline pick and its private tunables. The pick decides the
   // legacy image_attrs_enabled switch (only smartocr turns it on), which is
   // derived at write time rather than stored.
@@ -1049,8 +1060,10 @@ const isGraphSectionAvailable = computed(() => {
   return isGraphDatabaseEnabled.value && uiState.value.graphEnabled
 })
 
+const ocrOnly = computed(() => canRunOCROnly(uiState.value.multimodalConfig.ocrProvider, uiState.value.multimodalConfig.ocrModelId, uiState.value.imagePipeline, uiState.value.imagePipelineParams))
+
 const showMultimodalModelError = computed(() => {
-  return uiState.value.multimodalConfig.enabled && !uiState.value.multimodalConfig.vllmModelId
+  return uiState.value.multimodalConfig.enabled && (!uiState.value.multimodalConfig.vllmModelId && !ocrOnly.value)
 })
 
 const showAsrModelError = computed(() => {
@@ -1060,7 +1073,7 @@ const showAsrModelError = computed(() => {
 const issueSectionKeys = computed(() => {
   const keys = new Set<IssueSectionKey>()
   if (hasImages.value) {
-    if (!uiState.value.multimodalConfig.enabled || !uiState.value.multimodalConfig.vllmModelId) {
+    if (!uiState.value.multimodalConfig.enabled || (!uiState.value.multimodalConfig.vllmModelId && !ocrOnly.value)) {
       keys.add('multimodal')
     }
   } else if (showMultimodalModelError.value) {
@@ -1163,6 +1176,9 @@ function getSectionNavStatus(
       if (!mm.enabled) {
         return { status: t('uploadConfirm.statusOff'), statusTone: 'muted' }
       }
+      if (mm.ocrProvider === 'model' && mm.ocrModelId) {
+        return { status: getModelName(mm.ocrModelId) }
+      }
       return {
         status: mm.vllmModelId ? getModelName(mm.vllmModelId) : t('uploadConfirm.notSet'),
         statusTone: mm.vllmModelId ? undefined : 'warning',
@@ -1213,7 +1229,7 @@ const canConfirm = computed(() => {
   if (props.mode === 'file' && batchItemCount.value === 0) return false
   if (props.mode === 'manual' && !props.manualPreview?.content?.trim()) return false
   if (hasImages.value) {
-    if (!uiState.value.multimodalConfig.enabled || !uiState.value.multimodalConfig.vllmModelId) {
+    if (!uiState.value.multimodalConfig.enabled || (!uiState.value.multimodalConfig.vllmModelId && !ocrOnly.value)) {
       return false
     }
   }
@@ -1258,7 +1274,7 @@ function createDefaultUIState(): UploadUIState {
       languages: [],
       tableMetadataInstructions: '',
     },
-    multimodalConfig: { enabled: false, vllmModelId: '', descriptionLanguage: '', customInstructions: '' },
+    multimodalConfig: { enabled: false, vllmModelId: '', ocrProvider: 'vlm', ocrModelId: '', descriptionLanguage: '', customInstructions: '' },
     imagePipeline: IMAGE_PIPELINE_DEFAULT,
     imagePipelineParams: {},
     imageVectorEnabled: false,
@@ -1303,6 +1319,8 @@ function initFromKbInfo(kb: any) {
     multimodalConfig: {
       enabled: !!kb.vlm_config?.enabled,
       vllmModelId: kb.vlm_config?.model_id || '',
+      ocrProvider: kb.vlm_config?.ocr_provider || 'vlm',
+      ocrModelId: kb.vlm_config?.ocr_model_id || '',
       descriptionLanguage: kb.vlm_config?.description_language || '',
       customInstructions: kb.vlm_config?.custom_instructions || '',
     },
@@ -1380,6 +1398,8 @@ function buildProcessOverrides(): KnowledgeProcessOverrides {
     vlm_config: {
       enabled: state.multimodalConfig.enabled,
       model_id: state.multimodalConfig.vllmModelId,
+      ocr_provider: state.multimodalConfig.ocrProvider,
+      ocr_model_id: state.multimodalConfig.ocrModelId,
       description_language: state.multimodalConfig.descriptionLanguage,
       custom_instructions: state.multimodalConfig.customInstructions,
     },
@@ -1468,6 +1488,8 @@ function applyOverridesToState(o?: KnowledgeProcessOverrides | null) {
   if (o.vlm_config) {
     if (o.vlm_config.enabled != null) s.multimodalConfig.enabled = o.vlm_config.enabled
     if (o.vlm_config.model_id != null) s.multimodalConfig.vllmModelId = o.vlm_config.model_id
+    if (o.vlm_config.ocr_provider != null) s.multimodalConfig.ocrProvider = o.vlm_config.ocr_provider
+    if (o.vlm_config.ocr_model_id != null) s.multimodalConfig.ocrModelId = o.vlm_config.ocr_model_id
     if (o.vlm_config.description_language != null) s.multimodalConfig.descriptionLanguage = o.vlm_config.description_language
     if (o.vlm_config.custom_instructions != null) s.multimodalConfig.customInstructions = o.vlm_config.custom_instructions
   }
@@ -1632,8 +1654,14 @@ const handleNodeExtractUpdate = (config: UploadUIState['nodeExtractConfig']) => 
 }
 
 const validateBeforeConfirm = (): boolean => {
+  if (uiState.value.multimodalConfig.enabled && uiState.value.multimodalConfig.ocrProvider === 'model' && !uiState.value.multimodalConfig.ocrModelId) {
+    MessagePlugin.warning(t('ocrSettings.missingService'))
+    goToSection('multimodal')
+    return false
+  }
+
   if (hasImages.value) {
-    if (!uiState.value.multimodalConfig.enabled || !uiState.value.multimodalConfig.vllmModelId) {
+    if (!uiState.value.multimodalConfig.enabled || (!uiState.value.multimodalConfig.vllmModelId && !ocrOnly.value)) {
       MessagePlugin.warning(t('uploadConfirm.vlmModelRequired'))
       uiState.value.multimodalConfig.enabled = true
       goToSection('multimodal')

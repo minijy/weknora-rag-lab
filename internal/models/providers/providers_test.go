@@ -17,7 +17,7 @@ import (
 
 // expectedIDs is every built-in vendor this package links.
 var expectedIDs = []string{
-	"generic", "weknoracloud", "huggingface_tei",
+	"generic", "weknoracloud", "huggingface_tei", "paddleocr", "http",
 	"aliyun", "zhipu", "volcengine", "hunyuan", "siliconflow", "deepseek",
 	"minimax", "moonshot", "mimo", "modelscope", "qianfan", "qiniu", "longcat", "lkeap",
 	"openai", "azure_openai", "anthropic", "gemini",
@@ -71,7 +71,7 @@ func TestBuiltinDefaultURLsAcrossModelTypes(t *testing.T) {
 		for _, kind := range vendor.ModelTypes {
 			base := vendor.GetDefaultURL(kind)
 			// These connections have no hosted service to prefill.
-			if vendor.ID == "generic" || vendor.ID == "huggingface_tei" {
+			if vendor.ID == "generic" || vendor.ID == "huggingface_tei" || vendor.ID == "paddleocr" || vendor.ID == "http" {
 				if base != "" {
 					t.Errorf("%s/%s should require an operator URL", vendor.ID, kind)
 				}
@@ -85,8 +85,8 @@ func TestBuiltinDefaultURLsAcrossModelTypes(t *testing.T) {
 }
 
 func TestAllVendorsRegistered(t *testing.T) {
-	if len(expectedIDs) != 31 {
-		t.Fatalf("expected 31 vendor ids in the spec, got %d", len(expectedIDs))
+	if len(expectedIDs) != 33 {
+		t.Fatalf("expected 33 vendor ids in the spec, got %d", len(expectedIDs))
 	}
 	for _, id := range expectedIDs {
 		v, ok := modelruntime.Get(id)
@@ -752,6 +752,21 @@ func TestOpenRouterClaude55Models(t *testing.T) {
 			if fmt.Sprint(off["reasoning"]) != fmt.Sprint(map[string]any{"enabled": false}) {
 				t.Errorf("openrouter/%s thinking off sent %v", model, off["reasoning"])
 			}
+		}
+	}
+}
+
+func TestOCRProvidersAreStandaloneAndRequireOperatorEndpoint(t *testing.T) {
+	for _, id := range []string{"paddleocr", "http"} {
+		p, ok := modelruntime.Get(id)
+		if !ok {
+			t.Fatalf("OCR provider %s absent", id)
+		}
+		if len(p.ModelTypes) != 1 || p.ModelTypes[0] != types.ModelTypeOCR {
+			t.Fatalf("OCR provider should only offer OCR: %v", p.ModelTypes)
+		}
+		if p.GetDefaultURL(types.ModelTypeOCR) != "" {
+			t.Fatal("invented hosted OCR endpoint")
 		}
 	}
 }

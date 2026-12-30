@@ -353,7 +353,7 @@ interface FieldDef { key: FieldKey; kind: FieldKind; label: string; desc: string
 
 const PAGE_SIZE = 20
 const TYPE_LABEL_KEYS: Record<string, string> = {
-  KnowledgeQA: 'chat', Embedding: 'embedding', Rerank: 'rerank', VLLM: 'vllm', ASR: 'asr',
+  KnowledgeQA: 'chat', Embedding: 'embedding', Rerank: 'rerank', VLLM: 'vllm', ASR: 'asr', OCR: 'ocr',
 }
 
 const { t, locale } = useI18n()

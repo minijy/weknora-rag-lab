@@ -1,4 +1,11 @@
 export default {
+ocrSettings: {
+type: 'OCR', empty: 'No OCR services configured', httpService: 'HTTP OCR service',
+ description: 'Standalone OCR: PP-OCR or compatible HTTP API. Enter the complete endpoint URL.',
+ serviceOption: 'Configured OCR service', selectService: 'Select OCR service',
+ serviceHint: 'Add an OCR model in Settings → Model configuration first. For OCR only, use the manual pipeline and turn captions off; no vision model is then required.',
+ missingService: 'Select a configured OCR service',
+  providerLabel: 'OCR provider', providerHelp: 'Controls text recognition only; captions still use the vision model. Select an OCR service saved in Model configuration. Failures do not fall back to another model.', vlm: 'Vision model (default)', paddleocr: 'PP-OCR (PaddleOCR service)', http: 'Other OCR (compatible HTTP API)' },
   upload: {
     uploadDocument: 'Upload Document',
     uploadFolder: 'Upload Folder',

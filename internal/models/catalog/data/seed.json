@@ -4946,6 +4946,8 @@
         "context_window": 8192,
         "source": "https://api.runcrate.ai/v1/models"
       }
-    ]
+    ],
+    "paddleocr": [],
+    "http": []
   }
 }

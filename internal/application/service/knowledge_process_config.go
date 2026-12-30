@@ -159,6 +159,9 @@ func validateDefaultFileImportRequirements(
 	eff types.EffectiveProcessConfig,
 	fileType string,
 ) error {
+	if err := validateOCROnlyConfig(eff); err != nil {
+		return err
+	}
 	fileType = normalizeFileExtension(fileType)
 	if IsImageType(fileType) && !eff.VLMConfig.IsEnabled() {
 		logger.Error(ctx, "VLM model is not configured")
@@ -225,6 +228,9 @@ func ValidateProcessOverrides(
 // Validate the final config, including the legacy enableMultimodel argument
 // applied by upload and reparse callers, before persisting or enqueueing it.
 func validateEffectiveProcessOverrides(eff types.EffectiveProcessConfig, fileTypes []string) error {
+	if err := validateOCROnlyConfig(eff); err != nil {
+		return err
+	}
 	hasImage := false
 	hasAudio := false
 	for _, ft := range fileTypes {
@@ -428,4 +434,15 @@ func MergeParserEngineOverrides(tenantOverrides, uploadOverrides map[string]stri
 		merged[k] = v
 	}
 	return merged, nil
+}
+
+func validateOCROnlyConfig(eff types.EffectiveProcessConfig) error {
+	if !eff.EnableMultimodel || eff.VLMConfig.OCRProvider != "model" || eff.VLMConfig.ModelID != "" {
+		return nil
+	}
+	caption, _ := types.ImagePipelineParam(eff.ImagePipelineParams, string(eff.ImagePipelineID), ImageCaptionSwitchKey)
+	if eff.ImagePipelineID != types.ImagePipelineDefault || caption != false {
+		return werrors.NewImportPrerequisiteError("图片描述或智能观察需要视觉模型；仅 OCR 时请选择手动方案并关闭图片描述")
+	}
+	return nil
 }

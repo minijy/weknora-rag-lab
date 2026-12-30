@@ -13,10 +13,12 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/application/service/retriever"
+	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/models/api"
 	"github.com/Tencent/WeKnora/internal/models/embedding"
 	"github.com/Tencent/WeKnora/internal/models/imageprep"
+	"github.com/Tencent/WeKnora/internal/models/ocr"
 	"github.com/Tencent/WeKnora/internal/models/utils/ollama"
 	"github.com/Tencent/WeKnora/internal/models/vlm"
 	"github.com/Tencent/WeKnora/internal/tracing/langfuse"
@@ -112,6 +114,7 @@ type ImageMultimodalService struct {
 	// minimal wiring): the preprocess action then reports "unavailable" and
 	// OCR simply reads the original bytes.
 	docReader interfaces.DocumentReader
+	ocrConfig config.OCRConfig
 }
 
 func NewImageMultimodalService(
@@ -130,6 +133,7 @@ func NewImageMultimodalService(
 	resourceCatalog interfaces.ResourceCatalog,
 	spanTracker SpanTracker,
 	docReader interfaces.DocumentReader,
+	cfg *config.Config,
 ) interfaces.TaskHandler {
 	return &ImageMultimodalService{
 		chunkService:    chunkService,
@@ -147,6 +151,7 @@ func NewImageMultimodalService(
 		resourceCatalog: resourceCatalog,
 		spanTracker:     spanTracker,
 		docReader:       docReader,
+		ocrConfig:       cfg.OCR,
 	}
 }
 
@@ -248,6 +253,8 @@ func (s *ImageMultimodalService) Handle(ctx context.Context, task *asynq.Task) (
 	// config.
 	if id := strings.TrimSpace(vlmCfg.ModelID); id != "" {
 		imgOut["vlm_model_id"] = id
+	} else if vlmCfg.OCRProvider == "model" {
+		imgOut["vlm_model_id"] = "not_used"
 	} else {
 		imgOut["vlm_model_id"] = "legacy_inline"
 	}
@@ -374,6 +381,26 @@ func (s *ImageMultimodalService) processImage(
 	// the OCR action can raise and resolve its own subspan exactly like the
 	// action-loop layout did (a failed OCR fails the .ocr subspan and the
 	// outcome summary, without failing or retrying the whole image).
+	if vlmModel == nil && vlmCfg.OCRProvider == "model" {
+		caption, _ := types.ImagePipelineParam(payload.ImagePipelineParams, string(pipeline.ID()), ImageCaptionSwitchKey)
+		if pipeline.ID() != types.ImagePipelineDefault || caption != false {
+			return fmt.Errorf("image captions and observation require a vision model; use manual OCR-only mode or configure one")
+		}
+	}
+	var ocrModel *types.Model
+	if vlmCfg.OCRProvider == "model" {
+		if s.modelService == nil {
+			return fmt.Errorf("OCR model service unavailable")
+		}
+		var err error
+		ocrModel, err = s.modelService.GetModelByID(ctx, vlmCfg.OCRModelID)
+		if err != nil {
+			return fmt.Errorf("resolve OCR model: %w", err)
+		}
+		if err := ocr.ValidateModel(ocrModel); err != nil {
+			return err
+		}
+	}
 	rc := &runContext{
 		payload:    payload,
 		pipelineID: string(pipeline.ID()),
@@ -382,6 +409,8 @@ func (s *ImageMultimodalService) processImage(
 		model:      vlmModel,
 		imageBytes: imgBytes,
 		vlmCfg:     vlmCfg,
+		ocrConfig:  s.ocrConfig,
+		ocrModel:   ocrModel,
 		imageInfo:  &imageInfo,
 		out:        out,
 		tracker:    tracker,
@@ -975,6 +1004,9 @@ func (s *ImageMultimodalService) resolveVLM(ctx context.Context, kbID, knowledge
 		return nil, types.VLMConfig{}, fmt.Errorf("VLM is not enabled for knowledge base %s", kbID)
 	}
 
+	if vlmCfg.ModelID == "" && vlmCfg.OCRProvider == "model" {
+		return nil, vlmCfg, nil
+	}
 	// New-style: resolve model through ModelService
 	if vlmCfg.ModelID != "" {
 		model, err := s.modelService.GetVLMModel(ctx, vlmCfg.ModelID)
@@ -1002,6 +1034,8 @@ func (s *ImageMultimodalService) resolveVLM(ctx context.Context, kbID, knowledge
 					fmt.Errorf("resolve knowledge base fallback VLM model %s: %w", kbVLMConfig.ModelID, fallbackErr),
 				)
 			}
+			kbVLMConfig.OCRProvider = vlmCfg.OCRProvider
+			kbVLMConfig.OCRModelID = vlmCfg.OCRModelID
 			return fallbackModel, kbVLMConfig, nil
 		}
 		return nil, vlmCfg, err

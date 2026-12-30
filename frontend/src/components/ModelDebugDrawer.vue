@@ -83,7 +83,7 @@
               <t-radio-button v-if="isEmbedding" value="similarity">{{ $t('modelSettings.debug.similarityMode') }}</t-radio-button>
             </t-radio-group>
           </div>
-          <div v-if="selectedModel.type !== 'ASR' && !(isEmbedding && useImageMode)" class="form-item">
+          <div v-if="selectedModel.type !== 'ASR' && selectedModel.type !== 'OCR' && !(isEmbedding && useImageMode)" class="form-item">
             <label class="form-label">{{ inputLabel }}</label>
             <t-textarea
               v-model="input"
@@ -310,7 +310,7 @@ const reasoningOptions = computed(() => supportedLevels(selectedModel.value?.cap
 const acceptsImages = computed(() => {
   const model = selectedModel.value
   if (!model || model.type === 'ASR') return false
-  return model.type === 'VLLM'
+  return ['VLLM', 'OCR'].includes(model.type)
     || model.capabilities?.input?.includes('image') === true
     || (model.type === 'KnowledgeQA' && model.parameters.supports_vision === true)
 })
@@ -321,13 +321,13 @@ const useSimilarityMode = computed(() => isEmbedding.value && inputMode.value ==
 // In similarity mode the image is an optional extra candidate.
 const showFilePicker = computed(() => selectedModel.value?.type === 'ASR'
   || (acceptsImages.value && (!hasImageMode.value || useImageMode.value || useSimilarityMode.value)))
-const needsFile = computed(() => useImageMode.value || ['VLLM', 'ASR'].includes(selectedModel.value?.type || ''))
+const needsFile = computed(() => useImageMode.value || ['VLLM', 'ASR', 'OCR'].includes(selectedModel.value?.type || ''))
 const documents = computed(() => documentsText.value.split('\n').map(item => item.trim()).filter(Boolean))
 const canRun = computed(() => {
   if (!selectedModel.value) return false
   if (useSimilarityMode.value) return !!input.value.trim() && (documents.value.length > 0 || !!file.value)
   if (needsFile.value && !file.value) return false
-  if (['ASR', 'VLLM'].includes(selectedModel.value.type) || (selectedModel.value.type === 'Embedding' && useImageMode.value)) return true
+  if (['ASR', 'VLLM', 'OCR'].includes(selectedModel.value.type) || (selectedModel.value.type === 'Embedding' && useImageMode.value)) return true
   if (selectedModel.value.type === 'Rerank') return !!input.value.trim() && (useImageMode.value ? !!file.value : documents.value.length > 0)
   return !!input.value.trim() || (isChat.value && acceptsImages.value && !!file.value)
 })
@@ -339,6 +339,7 @@ const allModelTypeOptions = computed(() => {
     Rerank: { short: 'rerank', icon: 'filter-sort' },
     VLLM: { short: 'vllm', icon: 'image' },
     ASR: { short: 'asr', icon: 'sound' },
+    OCR: { short: 'ocr', icon: 'scan' },
   }
   return (Object.keys(keys) as DebugModelType[]).map(value => ({
     value,

@@ -193,6 +193,7 @@ export default {
       openConfiguration: '설정 열기',
       truncated: '전체 {total}개 중 앞 {shown}개만 표시합니다',
       bindings: {
+        ocr_model: 'OCR service',
         embedding_model: 'Embedding 모델',
         summary_model: '요약 모델',
         question_model: '질문 생성 모델',
@@ -326,6 +327,7 @@ export default {
       debugModel: '모델 테스트'
     },
     typeShort: {
+      ocr: 'OCR',
       chat: '대화',
       embedding: 'Embedding',
       rerank: 'ReRank',

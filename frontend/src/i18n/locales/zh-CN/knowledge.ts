@@ -1,4 +1,15 @@
 export default {
+ocrSettings: {
+type: 'OCR', empty: '尚未配置 OCR 服务', httpService: 'HTTP OCR 服务',
+ description: '独立文字识别服务，支持 PP-OCR 或兼容 HTTP 接口；地址需包含完整路径。',
+ serviceOption: '已配置的 OCR 服务', selectService: '选择 OCR 服务',
+ serviceHint: '请先在设置 → 模型配置中新增 OCR 模型。仅需 OCR 时选择手动方案并关闭图片描述，可不配视觉模型。',
+ missingService: '请选择已配置的 OCR 服务',
+
+ providerLabel: 'OCR 文字识别方式',
+ providerHelp: '选择多模态模型或已在模型配置中添加的 OCR 服务。这里只控制文字识别，图片描述仍使用视觉模型；失败不自动切换服务。',
+ vlm: '多模态大模型（默认）', paddleocr: 'PP-OCR（PaddleOCR 服务）', http: '其他 OCR（兼容 HTTP 接口）',
+ },
   upload: {
     uploadDocument: '上传文档',
     uploadFolder: '上传文件夹',

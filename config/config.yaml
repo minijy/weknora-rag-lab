@@ -114,3 +114,17 @@ extract:
 tenant:
   # Enable cross-tenant access (can be enabled for intranet environments)
   enable_cross_tenant_access: false
+
+# Legacy server-wide OCR integration. New services should be added in Model configuration → OCR.
+# "paddleocr" uses the PaddleOCR 3.x general OCR /ocr API (PP-OCR model).
+# "http" uses POST {"image":"<base64>"} -> {"text":"recognized text"}.
+# Captions/attribute observation still use the configured vision model.
+ocr:
+  paddleocr:
+    endpoint: "" # e.g. http://paddleocr:8080/ocr
+    api_key: "" # optional Bearer token; prefer WEKNORA_OCR_PADDLEOCR_API_KEY
+    timeout_seconds: 120
+  http:
+    endpoint: ""
+    api_key: ""
+    timeout_seconds: 120

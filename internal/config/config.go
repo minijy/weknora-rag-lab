@@ -18,6 +18,9 @@ import (
 
 // Config 应用程序总配置
 type Config struct {
+	// OCR services are administrator-configured; uploads only select a provider.
+	OCR OCRConfig `yaml:"ocr" json:"-"`
+
 	Conversation    *ConversationConfig    `yaml:"conversation"     json:"conversation"`
 	Server          *ServerConfig          `yaml:"server"           json:"server"`
 	KnowledgeBase   *KnowledgeBaseConfig   `yaml:"knowledge_base"   json:"knowledge_base"`
@@ -661,6 +664,7 @@ func LoadConfig() (*Config, error) {
 	applyOIDCEnvOverrides(&cfg)
 	applyAgentEnvOverrides(&cfg)
 	applyKnowledgeBaseEnvOverrides(&cfg)
+	applyOCREnvOverrides(&cfg)
 	applyNetworkEnvOverrides()
 	applyAuthAndTenantDefaults(&cfg)
 	applyAuditDefaults(&cfg)

@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/models/ocr"
 	"github.com/Tencent/WeKnora/internal/models/vlm"
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -363,6 +365,8 @@ type runContext struct {
 	preprocessTimeout time.Duration
 	imageBytes        []byte
 	vlmCfg            types.VLMConfig
+	ocrConfig         config.OCRConfig
+	ocrModel          *types.Model
 	imageInfo         *types.ImageInfo
 	// out is the per-image trace record. Keys follow
 	// docs/design/image-pipeline-naming.md — see the note above imagePipeline.
@@ -523,6 +527,19 @@ func (r *runContext) predictCaption(ctx context.Context, prompt, purpose string)
 // pipeline offers for it. The image_ocr purpose labels the VLM call in the
 // usage log so it can be told apart from the observation step.
 func (r *runContext) predictOCR(ctx context.Context, prompt string) (string, error) {
+	provider := strings.TrimSpace(r.vlmCfg.OCRProvider)
+	if provider == "" {
+		provider = "vlm"
+	}
+	r.out["ocr.provider"] = provider
+	if provider == "model" {
+		r.out["ocr.model_id"] = r.vlmCfg.OCRModelID
+		return ocr.RecognizeModel(ctx, r.ocrModel, r.imageBytes)
+	}
+	if provider != "vlm" {
+		return ocr.Recognize(ctx, provider, r.imageBytes, r.ocrConfig)
+	}
+
 	return r.think(types.WithLLMCallMetadata(ctx, "image_ocr", ""), prompt, r.ocrThinkingKey)
 }
 

@@ -168,3 +168,9 @@ export function resolveImagePipelineFromKb(
   if (stored) return stored
   return cfg?.image_attrs_enabled ? IMAGE_PIPELINE_SMARTOCR : IMAGE_PIPELINE_DEFAULT
 }
+
+/** A standalone OCR service needs no VLM when the manual caption action is explicitly off. */
+export function canRunOCROnly(provider: string, modelId: string | undefined, pipeline: string, params: Record<string, unknown>): boolean {
+  return provider === 'model' && !!modelId && pipeline === IMAGE_PIPELINE_DEFAULT
+    && params['default.caption_enabled'] === false && params['default.ocr_enabled'] !== false
+}

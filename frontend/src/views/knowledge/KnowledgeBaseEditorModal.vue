@@ -378,10 +378,19 @@
             </div>
 
             <!-- VLLM 模型选择（多模态启用时） -->
+            <div v-if="formData.multimodalConfig.enabled" class="setting-row">
+              <div class="setting-info">
+                <label>{{ t('ocrSettings.providerLabel') }}</label>
+                <p class="desc">{{ t('ocrSettings.providerHelp') }}</p>
+              </div>
+              <div class="setting-control">
+                <OcrProviderSelect v-model="formData.multimodalConfig.ocrProvider" v-model:model-id="formData.multimodalConfig.ocrModelId" :models="allModels" />
+              </div>
+            </div>
             <div v-if="formData.multimodalConfig.enabled" class="setting-row"
               data-guide="kb-create-multimodal-vllm">
               <div class="setting-info">
-                <label>{{ $t('knowledgeEditor.advanced.multimodal.vllmLabel') }} <span class="required">*</span></label>
+                <label>{{ $t('knowledgeEditor.advanced.multimodal.vllmLabel') }} <span v-if="!ocrOnly" class="required">*</span></label>
                 <p class="desc">{{ $t('knowledgeEditor.advanced.multimodal.vllmDescription') }}</p>
               </div>
               <div class="setting-control">
@@ -626,6 +635,8 @@
 </template>
 
 <script setup lang="ts">
+import { canRunOCROnly } from '@/utils/imageProcessingConfig'
+import OcrProviderSelect from '@/components/OcrProviderSelect.vue'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import KbCreateContextualGuide from '@/components/KbCreateContextualGuide.vue'
 import { KB_EDITOR_FOCUS_SECTION_EVENT, markContextualGuideDone } from '@/config/contextualGuides'
@@ -937,7 +948,7 @@ const applyDefaultModelsIfEmpty = () => {
   if (!formData.value.modelConfig.embeddingModelId && embeddingModelId) {
     formData.value.modelConfig.embeddingModelId = embeddingModelId
   }
-  if (!formData.value.multimodalConfig.vllmModelId && vlmModelId) {
+  if ((!formData.value.multimodalConfig.vllmModelId && !ocrOnly.value) && vlmModelId) {
     formData.value.multimodalConfig.vllmModelId = vlmModelId
   }
   if (!formData.value.asrConfig.modelId && asrModelId) {
@@ -998,6 +1009,7 @@ const initFormData = (type: 'document' | 'faq' = 'document') => {
     multimodalConfig: {
       enabled: false,
       vllmModelId: '',
+      ocrProvider: 'vlm', ocrModelId: '',
       descriptionLanguage: '',
       customInstructions: ''
     },
@@ -1165,6 +1177,8 @@ const loadKBData = async (
       multimodalConfig: {
         enabled: !!kb.vlm_config?.enabled,
         vllmModelId: kb.vlm_config?.model_id || '',
+        ocrProvider: kb.vlm_config?.ocr_provider || 'vlm',
+        ocrModelId: kb.vlm_config?.ocr_model_id || '',
         descriptionLanguage: kb.vlm_config?.description_language || '',
         customInstructions: kb.vlm_config?.custom_instructions || ''
       },
@@ -1540,7 +1554,11 @@ const validateForm = (): boolean => {
   }
 
   // 验证多模态配置（如果启用）
-  if (formData.value.multimodalConfig.enabled && !formData.value.multimodalConfig.vllmModelId) {
+  if (formData.value.multimodalConfig.enabled && formData.value.multimodalConfig.ocrProvider === 'model' && !formData.value.multimodalConfig.ocrModelId) {
+    MessagePlugin.warning(t('ocrSettings.missingService'))
+    return false
+  }
+  if (formData.value.multimodalConfig.enabled && (!formData.value.multimodalConfig.vllmModelId && !ocrOnly.value)) {
     MessagePlugin.warning(t('knowledgeEditor.messages.multimodalInvalid'))
     currentSection.value = 'multimodal'
     return false
@@ -1565,6 +1583,8 @@ const validateForm = (): boolean => {
 }
 
 // 构建提交数据
+const ocrOnly = computed(() => canRunOCROnly(formData.value.multimodalConfig.ocrProvider, formData.value.multimodalConfig.ocrModelId, formData.value.imagePipeline, formData.value.imagePipelineParams))
+
 const buildSubmitData = () => {
   if (!formData.value) return null
 
@@ -1606,6 +1626,8 @@ const buildSubmitData = () => {
   // 添加多模态配置
   data.vlm_config = {
     enabled: formData.value.multimodalConfig.enabled,
+    ocr_provider: formData.value.multimodalConfig.ocrProvider,
+    ocr_model_id: formData.value.multimodalConfig.ocrModelId,
     model_id: formData.value.multimodalConfig.enabled
       ? (formData.value.multimodalConfig.vllmModelId || '')
       : '',

@@ -1,0 +1,6 @@
+# Intel macOS CPU wheels; avoid unbounded OpenCV source builds.
+rapidocr==3.10.1
+onnxruntime==1.23.2
+opencv-python-headless==4.11.0.86
+numpy==2.2.6
+pillow==13.0.0

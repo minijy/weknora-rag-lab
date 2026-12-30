@@ -193,6 +193,7 @@ export default {
       openConfiguration: '打开配置',
       truncated: '仅显示前 {shown} 个，共 {total} 个',
       bindings: {
+        ocr_model: 'OCR service',
         embedding_model: 'Embedding 模型',
         summary_model: '摘要模型',
         question_model: '问题生成模型',
@@ -326,6 +327,7 @@ export default {
       debugModel: '模型测试'
     },
     typeShort: {
+      ocr: 'OCR',
       chat: '对话',
       embedding: 'Embedding',
       rerank: 'ReRank',

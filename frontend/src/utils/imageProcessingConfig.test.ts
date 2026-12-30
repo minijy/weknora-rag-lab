@@ -1,3 +1,4 @@
+import { canRunOCROnly } from './imageProcessingConfig'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -252,4 +253,12 @@ test('what the panel draws for a knowledge base is what the run reads', () => {
   // A field the slot does not carry is not stored, and the panel draws the
   // default the field declares — exactly the value the run would use.
   assert.equal(readPipelineParam(params, IMAGE_PIPELINE_SMARTOCR, 'thinking_enabled'), undefined)
+})
+
+test('standalone OCR requires an explicit manual OCR-only configuration', () => {
+  assert.equal(canRunOCROnly('model', 'ocr-1', 'default', { 'default.caption_enabled': false }), true)
+  assert.equal(canRunOCROnly('model', 'ocr-1', 'default', {}), false)
+  assert.equal(canRunOCROnly('model', 'ocr-1', 'smartocr', { 'default.caption_enabled': false }), false)
+  assert.equal(canRunOCROnly('model', '', 'default', { 'default.caption_enabled': false }), false)
+  assert.equal(canRunOCROnly('model', 'ocr-1', 'default', { 'default.caption_enabled': false, 'default.ocr_enabled': false }), false)
 })

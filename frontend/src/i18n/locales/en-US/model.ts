@@ -347,6 +347,7 @@ export default {
     description: 'Manage different types of AI models, including local Ollama and remote APIs',
     moreActions: 'More actions',
     typeShort: {
+      ocr: 'OCR',
       chat: 'Chat',
       embedding: 'Embedding',
       rerank: 'ReRank',
@@ -424,6 +425,7 @@ export default {
       openConfiguration: 'Open settings',
       truncated: 'Showing the first {shown} of {total}',
       bindings: {
+        ocr_model: 'OCR service',
         embedding_model: 'Embedding model',
         summary_model: 'Summary model',
         question_model: 'Question generation model',

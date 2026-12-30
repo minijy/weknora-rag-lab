@@ -19,7 +19,8 @@ const (
 	ModelTypeRerank      ModelType = "Rerank"      // Rerank model
 	ModelTypeKnowledgeQA ModelType = "KnowledgeQA" // KnowledgeQA model
 	ModelTypeVLLM        ModelType = "VLLM"        // VLLM model
-	ModelTypeASR         ModelType = "ASR"         // ASR (Automatic Speech Recognition) model
+	ModelTypeOCR         ModelType = "OCR"
+	ModelTypeASR         ModelType = "ASR" // ASR (Automatic Speech Recognition) model
 )
 
 // ModelStatus represents the status of the model
@@ -43,6 +44,7 @@ const (
 	ModelUsageBindingQuestionModel        ModelUsageBinding = "question_model"
 	ModelUsageBindingImageProcessingModel ModelUsageBinding = "image_processing_model"
 	ModelUsageBindingVLMModel             ModelUsageBinding = "vlm_model"
+	ModelUsageBindingOCRModel             ModelUsageBinding = "ocr_model"
 	ModelUsageBindingASRModel             ModelUsageBinding = "asr_model"
 	ModelUsageBindingWikiSynthesisModel   ModelUsageBinding = "wiki_synthesis_model"
 	ModelUsageBindingAutoTagModel         ModelUsageBinding = "auto_tag_model"

@@ -3,6 +3,7 @@ package types
 import (
 	"database/sql/driver"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -701,7 +702,13 @@ func (c *ImageProcessingConfig) Scan(value interface{}) error {
 
 // VLMConfig represents the VLM configuration
 type VLMConfig struct {
-	// Enabled turns image captions on. Also send vlm_model_id.
+	// OCRProvider selects transcription only; captions/observation still use ModelID.
+	// Empty preserves VLM OCR. "model" refers to a tenant-owned OCR model;
+	// endpoint and credentials stay in model management, never upload payloads.
+	OCRProvider string `yaml:"ocr_provider,omitempty" json:"ocr_provider,omitempty"`
+	OCRModelID  string `yaml:"ocr_model_id,omitempty" json:"ocr_model_id,omitempty"`
+
+	// Enabled turns image processing on. OCR-only processing may omit ModelID.
 	Enabled bool `yaml:"enabled" json:"enabled" extensions:"x-agent=vlm_enabled"`
 	// Model that writes image captions. model.list returns the ids.
 	ModelID string `yaml:"model_id" json:"model_id" extensions:"x-agent=vlm_model_id"`
@@ -721,10 +728,28 @@ type VLMConfig struct {
 	InterfaceType string `yaml:"interface_type" json:"interface_type"`
 }
 
+// ValidateOCRProvider rejects typos before an upload fans out image tasks.
+func (c VLMConfig) ValidateOCRProvider() error {
+	switch c.OCRProvider {
+	case "model":
+		if strings.TrimSpace(c.OCRModelID) == "" {
+			return fmt.Errorf("vlm_config.ocr_model_id is required for OCR service")
+		}
+		return nil
+	case "", "vlm", "paddleocr", "http":
+		return nil
+	default:
+		return fmt.Errorf("vlm_config.ocr_provider must be vlm or model (paddleocr/http are legacy server providers)")
+	}
+}
+
 // IsEnabled 判断多模态是否启用（兼容新老版本）
 // 新版本：Enabled && ModelID != ""
 // 老版本：ModelName != "" && BaseURL != ""
 func (c VLMConfig) IsEnabled() bool {
+	if c.Enabled && c.OCRProvider == "model" && strings.TrimSpace(c.OCRModelID) != "" {
+		return true
+	}
 	// 新版本配置
 	if c.Enabled && c.ModelID != "" {
 		return true

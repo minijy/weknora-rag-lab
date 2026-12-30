@@ -19,6 +19,9 @@ func knowledgeBaseModelUsageBindings(kb *types.KnowledgeBase, modelID string) []
 	if kb.ImageProcessingConfig.ModelID == modelID {
 		bindings = append(bindings, types.ModelUsageBindingImageProcessingModel)
 	}
+	if kb.VLMConfig.OCRProvider == "model" && kb.VLMConfig.OCRModelID == modelID {
+		bindings = append(bindings, types.ModelUsageBindingOCRModel)
+	}
 	if kb.VLMConfig.ModelID == modelID {
 		bindings = append(bindings, types.ModelUsageBindingVLMModel)
 	}
@@ -66,22 +69,24 @@ func scopeKnowledgeBasesByModelID(db *gorm.DB, modelID string) *gorm.DB {
 			"embedding_model_id = ? OR summary_model_id = ? OR "+
 				"image_processing_config->>'model_id' = ? OR "+
 				"vlm_config->>'model_id' = ? OR "+
+				"vlm_config->>'ocr_model_id' = ? OR "+
 				"asr_config->>'model_id' = ? OR "+
 				"wiki_config->>'synthesis_model_id' = ? OR "+
 				"auto_tag_config->>'model_id' = ? OR "+
 				"question_generation_config->>'model_id' = ?",
-			modelID, modelID, modelID, modelID, modelID, modelID, modelID, modelID,
+			modelID, modelID, modelID, modelID, modelID, modelID, modelID, modelID, modelID,
 		)
 	}
 	return db.Where(
 		"embedding_model_id = ? OR summary_model_id = ? OR "+
 			"json_extract(image_processing_config, '$.model_id') = ? OR "+
 			"json_extract(vlm_config, '$.model_id') = ? OR "+
+			"json_extract(vlm_config, '$.ocr_model_id') = ? OR "+
 			"json_extract(asr_config, '$.model_id') = ? OR "+
 			"json_extract(wiki_config, '$.synthesis_model_id') = ? OR "+
 			"json_extract(auto_tag_config, '$.model_id') = ? OR "+
 			"json_extract(question_generation_config, '$.model_id') = ?",
-		modelID, modelID, modelID, modelID, modelID, modelID, modelID, modelID,
+		modelID, modelID, modelID, modelID, modelID, modelID, modelID, modelID, modelID,
 	)
 }
 

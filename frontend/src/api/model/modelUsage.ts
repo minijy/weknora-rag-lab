@@ -6,6 +6,7 @@ export const KNOWN_MODEL_USAGE_BINDINGS = [
   'question_model',
   'image_processing_model',
   'vlm_model',
+  'ocr_model',
   'asr_model',
   'wiki_synthesis_model',
   'auto_tag_model',

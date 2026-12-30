@@ -528,6 +528,16 @@ func (s *knowledgeBaseService) resolveUpdatedVLMConfig(
 	next := current
 	next.Enabled = requested.Enabled
 	next.ModelID = strings.TrimSpace(requested.ModelID)
+	next.OCRProvider = strings.TrimSpace(requested.OCRProvider)
+	next.OCRModelID = strings.TrimSpace(requested.OCRModelID)
+	if next.OCRProvider != "model" {
+		next.OCRModelID = ""
+	}
+	if next.Enabled && next.OCRProvider == "model" {
+		if err := s.requireModelType(ctx, next.OCRModelID, types.ModelTypeOCR, "ocr_model_id"); err != nil {
+			return types.VLMConfig{}, err
+		}
+	}
 	next.DescriptionLanguage = strings.TrimSpace(requested.DescriptionLanguage)
 	next.CustomInstructions = strings.TrimSpace(requested.CustomInstructions)
 	if err := types.ValidateKnowledgeBasePromptInstructions(&types.KnowledgeBase{VLMConfig: next}); err != nil {
@@ -544,6 +554,10 @@ func (s *knowledgeBaseService) resolveUpdatedVLMConfig(
 		return next, nil
 	}
 	if next.ModelID == "" {
+		if next.OCRProvider == "model" {
+			clearLegacyVLMFields(&next)
+			return next, nil
+		}
 		if !pureLegacy {
 			return types.VLMConfig{}, apperrors.NewBadRequestError(
 				"vlm_config.model_id is required when enabled")

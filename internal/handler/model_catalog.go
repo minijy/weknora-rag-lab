@@ -83,6 +83,8 @@ func modelTypeToFrontend(mt types.ModelType) string {
 		return "rerank"
 	case types.ModelTypeVLLM:
 		return "vllm"
+	case types.ModelTypeOCR:
+		return "ocr"
 	case types.ModelTypeASR:
 		return "asr"
 	default:

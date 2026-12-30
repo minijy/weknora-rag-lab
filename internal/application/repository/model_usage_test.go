@@ -314,3 +314,22 @@ func TestCustomAgentSandboxConfigReferences(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"analysis-agent"}, names)
 }
+
+func TestOCRModelUsageIsTenantScoped(t *testing.T) {
+	db := setupModelUsageTestDB(t)
+	repo := NewKnowledgeBaseRepository(db)
+	kb := makeKB(nil)
+	kb.TenantID = 1
+	kb.VLMConfig = types.VLMConfig{Enabled: true, OCRProvider: "model", OCRModelID: "ocr-1"}
+	require.NoError(t, db.Create(kb).Error)
+	count, err := repo.CountByModelID(context.Background(), 1, "ocr-1")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), count)
+	usages, err := repo.ListModelUsages(context.Background(), 1, "ocr-1")
+	require.NoError(t, err)
+	require.Len(t, usages, 1)
+	require.Equal(t, []types.ModelUsageBinding{types.ModelUsageBindingOCRModel}, usages[0].Bindings)
+	count, err = repo.CountByModelID(context.Background(), 2, "ocr-1")
+	require.NoError(t, err)
+	require.Zero(t, count)
+}

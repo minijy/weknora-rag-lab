@@ -23,6 +23,8 @@ export interface ChunkingConfigOverride {
 }
 
 export interface VLMConfigOverride {
+  ocr_provider?: string
+  ocr_model_id?: string
   enabled?: boolean
   model_id?: string
   description_language?: string

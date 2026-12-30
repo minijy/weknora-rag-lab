@@ -193,6 +193,7 @@ export default {
       openConfiguration: 'Открыть настройки',
       truncated: 'Показаны первые {shown} из {total}',
       bindings: {
+        ocr_model: 'OCR service',
         embedding_model: 'Модель эмбеддингов',
         summary_model: 'Модель суммаризации',
         question_model: 'Модель генерации вопросов',
@@ -326,6 +327,7 @@ export default {
       debugModel: 'Тест модели'
     },
     typeShort: {
+      ocr: 'OCR',
       chat: 'Чат',
       embedding: 'Embedding',
       rerank: 'ReRank',
