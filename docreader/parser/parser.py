@@ -158,7 +158,8 @@ class Parser:
         if str(overrides.get('docling_layout', '')).lower() == 'true' and effective_file_type in DOCLING_DOCUMENT_TYPES:
             if effective_file_type == 'pdf' and str(overrides.get('pdf_force_scanned', '')).lower() == 'true':
                 raise ValueError('Docling conflicts with forced scanned PDF parsing')
-            return ParsedDocumentStream(document=parse_docling_layout(content, file_name, effective_file_type), image_count=0)
+            document = parse_docling_layout(content, file_name, effective_file_type)
+            return ParsedDocumentStream(document=document, image_count=len(document.images))
         cls = self.registry.get_parser_class(engine, effective_file_type)
         parser = cls(
             file_name=file_name,

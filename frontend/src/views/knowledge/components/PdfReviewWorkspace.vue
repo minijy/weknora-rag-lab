@@ -46,10 +46,16 @@ function validColumnWidths(block: ParseBlock) {
   const widths = block.attributes?.table_column_widths
   return Array.isArray(widths) && widths.length && widths.every(w => typeof w === 'number' && Number.isFinite(w) && w > 0) ? widths : []
 }
+function blockDisplayText(block: ParseBlock) {
+  if (block.kind === 'image') {
+    return typeof block.attributes?.ocr_text === 'string' ? block.attributes.ocr_text : ''
+  }
+  return block.text || ''
+}
 const regions = computed(() => filtered.value.flatMap(block => {
   const loc = block.locator
   if (!loc || !Number.isInteger(loc.page) || Number(loc.page) < 1) return []
-  return [{ id: block.id, page: Number(loc.page), bbox: validSourceBox(loc.bbox) ? loc.bbox as number[] : [], text: block.text || '', kind: block.kind, displayRuns: validDisplayRuns(block), columnWidths: validColumnWidths(block), label: `${block.kind} · ${block.text || block.id}`, warning: hasIssue(block) }]
+  return [{ id: block.id, page: Number(loc.page), bbox: validSourceBox(loc.bbox) ? loc.bbox as number[] : [], text: blockDisplayText(block), kind: block.kind, displayRuns: validDisplayRuns(block), columnWidths: validColumnWidths(block), label: `${block.kind} · ${blockDisplayText(block) || (block.kind === 'image' ? '暂无已保存的图片识别文字' : block.id)}`, warning: hasIssue(block) }]
 }))
 const selectedBlock = computed(() => props.blocks.find(block => block.id === selected.value))
 const unmappedBlocks = computed(() => filtered.value.filter(block => !validSourceBox(block.locator?.bbox)))
@@ -205,7 +211,7 @@ watch(issuesOnly, () => {
         <t-select v-if="pageOptions.length" v-model="page" clearable :options="pageOptions"
           :placeholder="t('knowledgeBase.pdfReviewAllPages')" :aria-label="t('knowledgeBase.pdfReviewAllPages')" />
         <t-checkbox v-model="issuesOnly">{{ t('knowledgeBase.pdfReviewIssuesOnly') }}</t-checkbox>
-      <t-tooltip content="仅按原件坐标排布实际识别文字，未识别区域留空；字体为近似显示。点击框查看完整文字，橙框表示异常。">
+      <t-tooltip content="仅按原件坐标排布实际识别文字，图片 OCR 按图片区域近似排布，未识别区域留空；字体为近似显示。点击框查看完整文字，橙框表示异常。">
         <span class="pdf-review-help" tabindex="0">使用说明 ⓘ</span>
       </t-tooltip>
     </div>
@@ -272,7 +278,7 @@ watch(issuesOnly, () => {
     </section>
         <div v-if="!word && layoutMode && selectedBlock" class="pdf-review-inspection" aria-live="polite">
           <strong>识别结果 · 第 {{ selectedBlock.locator?.page || '?' }} 页 · {{ selectedBlock.kind }}</strong>
-          <p class="pdf-review-text">{{ selectedBlock.text || '此区域没有识别文字' }}</p>
+          <p class="pdf-review-text">{{ blockDisplayText(selectedBlock) || '此区域没有已保存的识别文字' }}</p>
           <p v-for="issue in selectedBlock.issues || []" :key="issue.code">{{ issue.message || issue.code }}</p>
         </div>
         <details v-if="!word && layoutMode && unmappedBlocks.length" class="pdf-review-inspection">

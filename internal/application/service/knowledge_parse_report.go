@@ -235,3 +235,63 @@ func applyMultimodalRegionResolution(state *types.KnowledgeParseArtifactState, r
 	state.FinalDocument = newFinalDocumentState(state.Report.Status, count, multi)
 	return resolved
 }
+
+// attachStoredImageOCR is a read-only projection for source comparison. Parser
+// offsets, original image markers and review hashes remain immutable.
+func attachStoredImageOCR(blocks []types.ParseBlock, chunks []*types.Chunk, sourceHash string) {
+	regions := map[string]int{}
+	for _, b := range blocks {
+		if b.Kind != "image" {
+			continue
+		}
+		raw, _ := json.Marshal(b.Locator)
+		var loc types.SourceLocator
+		if json.Unmarshal(raw, &loc) == nil {
+			if key := imageRegionKey(loc); key != "" {
+				regions[key]++
+			}
+		}
+	}
+	texts := map[string]map[string]bool{}
+	for _, ch := range chunks {
+		if ch == nil || ch.ChunkType != types.ChunkTypeImageOCR || strings.TrimSpace(ch.Content) == "" {
+			continue
+		}
+		for _, loc := range ch.SourceLocators {
+			if sourceHash != "" && loc.SourceHash != sourceHash {
+				continue
+			}
+			key := imageRegionKey(loc)
+			if key == "" || regions[key] != 1 {
+				continue
+			}
+			if texts[key] == nil {
+				texts[key] = map[string]bool{}
+			}
+			texts[key][ch.Content] = true
+		}
+	}
+	for i := range blocks {
+		b := &blocks[i]
+		if b.Kind != "image" {
+			continue
+		}
+		raw, _ := json.Marshal(b.Locator)
+		var loc types.SourceLocator
+		if json.Unmarshal(raw, &loc) != nil {
+			continue
+		}
+		values := texts[imageRegionKey(loc)]
+		// Conflicting OCR alternatives must not be silently merged into evidence.
+		if len(values) != 1 {
+			continue
+		}
+		if b.Attributes == nil {
+			b.Attributes = map[string]interface{}{}
+		}
+		for text := range values {
+			b.Attributes["ocr_text"] = text
+		}
+		b.Attributes["ocr_display_mapping"] = "image_region"
+	}
+}

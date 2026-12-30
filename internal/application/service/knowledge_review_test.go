@@ -373,3 +373,23 @@ type reviewRetrieveEngine struct {
 func (e *reviewRetrieveEngine) DeleteByChunkIDList(context.Context, []string, int, string) error {
 	return nil
 }
+
+func TestGetKnowledgeParseReportIncludesStoredImageOCRWithoutChangingEvidence(t *testing.T) {
+	ctx := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(2))
+	manifest := types.DocumentParseManifest{SchemaVersion: "1.0", Parser: "docling_layout_experimental", Attempt: 1, Blocks: []types.ParseBlock{{ID: "img", Kind: "image", Start: 10, End: 35, Text: "![image](images/form.jpg)", Status: types.BlockStatusPending, Locator: map[string]interface{}{"type": "pdf", "page": 12, "bbox": []float64{.1, .2, .9, .8}}, Issues: []types.ParseIssue{{Code: "multimodal_required", BlockID: "img"}}}}}
+	manifest.RebuildReport()
+	raw, err := json.Marshal(manifest)
+	require.NoError(t, err)
+	k := &types.Knowledge{ID: "image-doc", TenantID: 2, KnowledgeBaseID: "kb", FileHash: "current", ParseStatus: "completed"}
+	require.NoError(t, k.SetParseArtifactState(&types.KnowledgeParseArtifactState{SchemaVersion: "1.0", Attempt: 1, Report: manifest.Report, Artifacts: []types.ParseArtifactRef{{Kind: "parse_manifest", Path: "local://m.json", SHA256: "immutable-original"}}}))
+	before := append([]byte(nil), k.Metadata...)
+	files := &reviewArtifactFileSvc{files: map[string]string{"local://m.json": string(raw)}}
+	svc := &knowledgeService{repo: &reviewServiceKnowledgeRepo{knowledge: k}, kbService: &stubKBServiceForReview{kb: &types.KnowledgeBase{ID: "kb"}}, fileSvc: files, chunkRepo: &reviewChunkRepo{chunks: []*types.Chunk{{ChunkType: types.ChunkTypeImageOCR, Content: "NOTICE ARTICLE Il", SourceLocators: types.SourceLocators{{Type: "pdf", Page: 12, BBox: []float64{.1, .2, .9, .8}, SourceHash: "current"}}}}}}
+	report, err := svc.GetKnowledgeParseReport(ctx, k.ID)
+	require.NoError(t, err)
+	require.Equal(t, "NOTICE ARTICLE Il", report.Manifest.Blocks[0].Attributes["ocr_text"])
+	require.Equal(t, types.BlockStatusCompleted, report.Manifest.Blocks[0].Status)
+	require.Equal(t, "![image](images/form.jpg)", report.Manifest.Blocks[0].Text)
+	require.Equal(t, string(before), string(k.Metadata))
+	require.Equal(t, string(raw), files.files["local://m.json"])
+}

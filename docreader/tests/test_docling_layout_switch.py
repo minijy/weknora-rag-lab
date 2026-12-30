@@ -36,7 +36,7 @@ class DoclingFurnitureManifestTests(unittest.TestCase):
         def run(args,**kwargs):
             Path(args[-1]).write_text(json.dumps(data))
             return SimpleNamespace(returncode=0)
-        with patch.dict('os.environ',{'DOCREADER_DOCLING_PYTHON':sys.executable}), patch('docreader.parser.docling_layout.subprocess.run',side_effect=run):
+        with patch.dict('os.environ',{'DOCREADER_DOCLING_PYTHON':sys.executable}), patch('docreader.parser.docling_layout.subprocess.run',side_effect=run), patch('docreader.parser.docling_layout.attach_pdf_embedded_images'):
             doc=parse_docling_layout(b'%PDF-test','test.pdf')
         finalize_parse_manifest(doc,file_type='pdf')
         footer=next(b for b in doc.parse_manifest.blocks if b.kind=='page_footer')
@@ -66,3 +66,30 @@ class DoclingDocumentRoutingTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Parser().parse_file('bad.unknown','unknown',b'text',engine_overrides={'docling_layout':'true'})
             convert.assert_not_called()
+
+class DoclingPDFEmbeddedImageTests(unittest.TestCase):
+    def test_stream_reports_embedded_payload_count(self):
+        from docreader.parser.parser import Parser
+        doc = Document(content='![original](images/a.jpg)', images={'images/a.jpg':'aW1hZ2U='})
+        with patch('docreader.parser.parser._validated_file_type',return_value='pdf'), patch('docreader.parser.docling_layout.parse_docling_layout',return_value=doc):
+            stream=Parser().parse_file_stream('x.pdf','pdf',b'data',engine_overrides={'docling_layout':'true'})
+        self.assertEqual(stream.image_count,1)
+        self.assertEqual(stream.document.images,doc.images)
+
+    def test_native_images_receive_markers_positions_and_pending_review(self):
+        from docreader.tests.test_source_locator_pdf import pdf_fixture
+        from docreader.parser.docling_layout import attach_pdf_embedded_images
+        from docreader.parser.parse_manifest import finalize_parse_manifest
+        doc=Document(content='Layout body',source_blocks=[])
+        extracted={0:[('images/actual.jpg','aW1hZ2U=',500,[.1,.2,.8,.7])]}
+        # Native object extraction is separately covered by real original replay.
+        with patch('docreader.parser.pdf_parser._extract_embedded_images',return_value=extracted):
+            attach_pdf_embedded_images(doc,pdf_fixture([{'lines':[('Original body',50,700)]}]),'x.pdf')
+        finalize_parse_manifest(doc,file_type='pdf')
+        self.assertTrue(doc.content.startswith('Layout body'))
+        self.assertEqual(doc.images,{'images/actual.jpg':'aW1hZ2U='})
+        image=next(b for b in doc.parse_manifest.blocks if b.kind=='image')
+        self.assertEqual(image.locator['page'],1)
+        self.assertEqual(image.locator['bbox'],[.1,.2,.8,.7])
+        self.assertEqual(image.status,'pending')
+        self.assertEqual(doc.metadata['embedded_image_count'],1)

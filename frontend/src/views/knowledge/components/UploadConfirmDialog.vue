@@ -201,7 +201,7 @@
                       <div class="setting-row">
                         <div class="setting-info">
                           <label>使用 Docling 解析（实验）</label>
-                          <p class="desc">适用于 PDF、DOCX、PPTX、XLSX、HTML、Markdown 和 CSV。PDF 侧重复杂版面；其他格式提取标题、段落和表格结构。仅应用于本次提交中支持的文件，默认关闭，可能更慢，效果请与原件核对。扫描 PDF 请使用原有扫描模式；Office 与网页不保证还原页面坐标，本轮仅提取文字和表格，内嵌图片不提取。图片文件及音频沿用原流程。</p>
+                          <p class="desc">适用于 PDF、DOCX、PPTX、XLSX、HTML、Markdown 和 CSV。PDF 侧重复杂版面；其他格式提取标题、段落和表格结构。仅应用于本次提交中支持的文件，默认关闭，可能更慢，效果请与原件核对。扫描 PDF 请使用原有扫描模式；PDF 内嵌图片会继续交给图像处理配置中选择的 OCR 或视觉模型；Office 与网页不保证还原页面坐标，暂不提取内嵌图片。图片文件及音频沿用原流程。</p>
                         </div>
                         <div class="setting-control"><t-switch v-model="uiState.pdfDoclingLayout" :disabled="hasPdf && uiState.pdfForceScanned" size="medium" /></div>
                       </div>

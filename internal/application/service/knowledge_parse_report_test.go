@@ -94,3 +94,21 @@ func TestMultimodalRegionResolutionRejectsUnverifiedEvidence(t *testing.T) {
 		})
 	}
 }
+
+func TestStoredImageOCRProjectionDoesNotBorrowOrChangeParserText(t *testing.T) {
+	blocks := []types.ParseBlock{{ID: "image", Kind: "image", Text: "![original](image.jpg)", Start: 5, End: 34, Locator: map[string]interface{}{"type": "pdf", "page": 12, "bbox": []float64{.1, .2, .9, .8}}}}
+	ocr := &types.Chunk{ChunkType: types.ChunkTypeImageOCR, Content: "NOTICE ARTICLE Il", SourceLocators: types.SourceLocators{{Type: "pdf", Page: 12, BBox: []float64{.1, .2, .9, .8}, SourceHash: "current"}}}
+	stale := *ocr
+	stale.Content = "wrong version"
+	stale.SourceLocators = types.SourceLocators{{Type: "pdf", Page: 12, BBox: []float64{.1, .2, .9, .8}, SourceHash: "old"}}
+	attachStoredImageOCR(blocks, []*types.Chunk{ocr, ocr, &stale}, "current")
+	require.Equal(t, "NOTICE ARTICLE Il", blocks[0].Attributes["ocr_text"])
+	require.Equal(t, "![original](image.jpg)", blocks[0].Text)
+	require.Equal(t, 5, blocks[0].Start)
+	// Captions, ambiguous geometry, and contradictory alternatives cannot become OCR.
+	conflicting := *ocr
+	conflicting.Content = "NOTICE ARTICLE 11"
+	blocks[0].Attributes = nil
+	attachStoredImageOCR(blocks, []*types.Chunk{ocr, &conflicting}, "current")
+	require.Nil(t, blocks[0].Attributes)
+}

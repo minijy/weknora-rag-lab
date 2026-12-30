@@ -116,6 +116,7 @@ func (s *knowledgeService) GetKnowledgeParseReport(
 		if chunkErr != nil {
 			return nil, chunkErr
 		}
+		attachStoredImageOCR(resp.Manifest.Blocks, chunks, knowledge.FileHash)
 		projected := *artifacts
 		projected.Report = resp.Manifest.Report
 		projected.Report.CountsByStatus = make(map[string]int, len(resp.Manifest.Report.CountsByStatus))
