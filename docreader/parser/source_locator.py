@@ -165,6 +165,23 @@ def locate_lines(
     cursor = 0
     counts = Counter(normalize(line) for line in line_texts)
     occurrences = {key: _numeric_safe_matches(norm, key, pos, page_text) for key in counts}
+    # A long heading may recur inside a body sentence. Prefer verified whole
+    # text-line matches when their count equals the visual lines; never pick
+    # an arbitrary occurrence or weaken the short-label ambiguity guard.
+    for key, candidates in occurrences.items():
+        if len(candidates) == counts[key] or _key_weight(key) < _SHORT_KEY_WEIGHT:
+            continue
+        whole_lines = []
+        for hit in candidates:
+            at = pos[hit]
+            left = page_text.rfind("\n", 0, at) + 1
+            right = page_text.find("\n", at)
+            if right < 0:
+                right = len(page_text)
+            if normalize(page_text[left:right]) == key:
+                whole_lines.append(hit)
+        if len(whole_lines) == counts[key]:
+            occurrences[key] = whole_lines
     for idx, line in enumerate(line_texts):
         key = normalize(line)
         if len(unicodedata.normalize("NFC", key)) < _MIN_KEY_CHARS or len(occurrences[key]) != counts[key] or (

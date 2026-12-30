@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { pdfReviewDisplayText, recoverPdfReviewGeometry, type ReviewLine } from '@/utils/pdfReviewText'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { PdfViewport } from '@/utils/pdfViewport'
-import type { SourceLocateRequest } from '@/utils/sourceLocator'
+import { validSourceBox, normalizeForMatch, type SourceLocateRequest } from '@/utils/sourceLocator'
 import { resolvePdfSource, mergeSourceRects, type PdfTarget } from '@/utils/pdfSourceLocate'
 import { findTextRanges } from '@/utils/sourceLocatorDom'
 import { loadPdfJs, type PdfJs } from './pdfjsLoader'
@@ -82,6 +83,43 @@ function pageStyle(page: number) {
 }
 
 type ReviewRegion = NonNullable<typeof props.regions>[number]
+const recoveredRegions = reactive<Record<string, ReviewRegion>>({})
+const displayRegions = computed(() => (props.regions || []).flatMap(region => {
+  if (validSourceBox(region.bbox)) return [region]
+  return recoveredRegions[region.id] ? [recoveredRegions[region.id]!] : []
+}))
+async function recoverPageRegions(pageNumber: number, page: PdfPage) {
+  const missing = (props.regions || []).filter(r => r.page === pageNumber && !validSourceBox(r.bbox) && !recoveredRegions[r.id])
+  if (!missing.length) return
+  const content = await page.getTextContent()
+  const viewport = page.getViewport({ scale: 1 })
+  const lines: ReviewLine[] = []
+  let text = '', boxes: number[][] = [], lastY: number | undefined
+  const flush = () => {
+    if (text.trim() && boxes.length) lines.push({text, bbox: [Math.min(...boxes.map(b=>b[0]!)),Math.min(...boxes.map(b=>b[1]!)),Math.max(...boxes.map(b=>b[2]!)),Math.max(...boxes.map(b=>b[3]!))]})
+    text = ''; boxes = []; lastY = undefined
+  }
+  for (const item of content.items) {
+    if (!('str' in item)) continue
+    const x = item.transform[4]!, y = item.transform[5]!
+    if (lastY !== undefined && Math.abs(y-lastY) > 2) flush()
+    if (item.str.trim()) {
+      const [a,b,c,d,e,f] = viewport.transform as number[]
+      const corners = [[x,y],[x+item.width,y],[x,y+item.height],[x+item.width,y+item.height]]
+        .map(([px,py])=>[a!*px!+c!*py!+e!,b!*px!+d!*py!+f!])
+      boxes.push([Math.min(...corners.map(p=>p[0]!))/viewport.width,Math.min(...corners.map(p=>p[1]!))/viewport.height,Math.max(...corners.map(p=>p[0]!))/viewport.width,Math.max(...corners.map(p=>p[1]!))/viewport.height])
+      text += (text && !/\s$/.test(text) && !/^\s/.test(item.str) ? ' ' : '') + item.str
+      lastY = y
+    }
+    if (item.hasEOL) flush()
+  }
+  flush()
+  for (const region of missing) {
+    const geometry = recoverPdfReviewGeometry(region.text || '', region.kind, lines, normalizeForMatch)
+    if (geometry && validSourceBox(geometry.bbox)) recoveredRegions[region.id] = {...region,...geometry}
+  }
+}
+
 function regionTextStyle(region: ReviewRegion) {
   const w = region.bbox[2] - region.bbox[0]
   const h = (region.bbox[3] - region.bbox[1]) * pageRatio(region.page)
@@ -108,10 +146,11 @@ function displayRunStyle(region: ReviewRegion, run: { bbox: number[] }) {
   const [left, top, right, bottom] = region.bbox
   return { position: 'absolute' as const, left: `${(run.bbox[0]-left)/(right-left)*100}%`,
     top: `${(run.bbox[1]-top)/(bottom-top)*100}%`,
-    fontSize: `${(run.bbox[3]-run.bbox[1])*pageRatio(region.page)*100/0.9}cqw`, lineHeight: '0.9', whiteSpace: 'pre' as const }
+    width: `${(run.bbox[2]-run.bbox[0])/(right-left)*100}%`,
+    height: `${(run.bbox[3]-run.bbox[1])/(bottom-top)*100}%`, lineHeight: '1', whiteSpace: 'pre' as const }
 }
 function displayRunText(region: ReviewRegion, run: { start: number; end: number }) {
-  return Array.from(region.text || '').slice(run.start, run.end).join('')
+  return pdfReviewDisplayText(Array.from(region.text || '').slice(run.start, run.end).join(''), region.kind)
 }
 function tableRows(region: ReviewRegion) {
   if (region.kind !== 'table') return []
@@ -182,7 +221,14 @@ async function renderPage(pageNumber: number): Promise<void> {
   const viewport = page.getViewport({ scale })
   ratios[pageNumber] = viewport.height / viewport.width
 
-  if (props.layoutTextOnly) { await fitParsedText(pageNumber); return }
+  if (props.layoutTextOnly) {
+    try { await recoverPageRegions(pageNumber, page) } catch {
+      // Geometry is optional. Preserve verified regions and unmapped text
+      // when the native PDF text layer cannot supply display coordinates.
+    }
+    await fitParsedText(pageNumber)
+    return
+  }
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
   const canvas = document.createElement('canvas')
@@ -470,6 +516,7 @@ watch(
 )
 
 async function load() {
+  for (const key of Object.keys(recoveredRegions)) delete recoveredRegions[key]
   error.value = ''
   if (!props.data) return
   loading.value = true
@@ -539,16 +586,16 @@ defineExpose({ relocate: () => applyLocate(props.locate) })
         :data-page="page"
         :style="pageStyle(page)"
       >
-        <div v-if="regions?.length" class="pdf-source-page__regions">
-          <button v-for="region in regions.filter(r => r.page === page)" :key="region.id"
+        <div v-if="displayRegions.length" class="pdf-source-page__regions">
+          <button v-for="region in displayRegions.filter(r => r.page === page)" :key="region.id"
             type="button" class="pdf-source-region" :class="{ 'is-selected': selectedRegion === region.id, 'is-warning': region.warning, 'is-parsed-text': layoutTextOnly }"
             :data-has-runs="!!region.displayRuns?.length" :aria-label="region.label" :aria-pressed="selectedRegion === region.id" :title="region.label"
             :style="{ left: `${region.bbox[0] * 100}%`, top: `${region.bbox[1] * 100}%`, width: `${(region.bbox[2] - region.bbox[0]) * 100}%`, height: `${(region.bbox[3] - region.bbox[1]) * 100}%`, ...(layoutTextOnly ? regionTextStyle(region) : {}) }"
             @click.stop="emit('regionSelect', region.id)">
             <template v-if="layoutTextOnly">
-              <template v-if="region.displayRuns?.length"><span v-for="(run, ri) in region.displayRuns" :key="ri" :style="displayRunStyle(region, run)">{{ displayRunText(region, run) }}</span></template>
+              <template v-if="region.displayRuns?.length"><span data-display-run v-for="(run, ri) in region.displayRuns" :key="ri" :style="displayRunStyle(region, run)"><svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><text x="0" y="85" font-size="100" textLength="100" lengthAdjust="spacingAndGlyphs">{{ displayRunText(region, run) }}</text></svg></span></template>
               <table v-else-if="tableRows(region).length" :style="region.columnWidths?.length ? { tableLayout: 'fixed' } : {}"><colgroup v-if="region.columnWidths?.length"><col v-for="(width, ci) in region.columnWidths" :key="ci" :style="{ width: `${width * 100}%` }" /></colgroup><tbody><tr v-for="(row, i) in tableRows(region)" :key="i"><td v-for="(cell, j) in row" :key="j">{{ cell }}</td></tr></tbody></table>
-              <span v-else>{{ region.text || '' }}</span>
+              <span v-else>{{ pdfReviewDisplayText(region.text || '', region.kind) }}</span>
             </template>
           </button>
         </div>

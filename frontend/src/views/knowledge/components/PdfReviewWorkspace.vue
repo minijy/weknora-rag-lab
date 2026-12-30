@@ -48,11 +48,11 @@ function validColumnWidths(block: ParseBlock) {
 }
 const regions = computed(() => filtered.value.flatMap(block => {
   const loc = block.locator
-  if (!loc || !Number.isInteger(loc.page) || Number(loc.page) < 1 || !validSourceBox(loc.bbox)) return []
-  return [{ id: block.id, page: Number(loc.page), bbox: loc.bbox as number[], text: block.text || '', kind: block.kind, displayRuns: validDisplayRuns(block), columnWidths: validColumnWidths(block), label: `${block.kind} · ${block.text || block.id}`, warning: hasIssue(block) }]
+  if (!loc || !Number.isInteger(loc.page) || Number(loc.page) < 1) return []
+  return [{ id: block.id, page: Number(loc.page), bbox: validSourceBox(loc.bbox) ? loc.bbox as number[] : [], text: block.text || '', kind: block.kind, displayRuns: validDisplayRuns(block), columnWidths: validColumnWidths(block), label: `${block.kind} · ${block.text || block.id}`, warning: hasIssue(block) }]
 }))
 const selectedBlock = computed(() => props.blocks.find(block => block.id === selected.value))
-const unmappedBlocks = computed(() => filtered.value.filter(block => !regions.value.some(region => region.id === block.id)))
+const unmappedBlocks = computed(() => filtered.value.filter(block => !validSourceBox(block.locator?.bbox)))
 function rightPageChanged(value: number) {
   if (layoutMode.value || !syncEnabled.value || activePane.value !== 'blocks') return
   if (page.value != null && page.value !== value) page.value = null
@@ -96,7 +96,7 @@ function blocksScrolled() {
   const items = [...panel.querySelectorAll<HTMLElement>('[data-source-page]')]
   const el = items.find(item => item.getBoundingClientRect().bottom > top)
   const block = filtered.value.find(item => item.id === el?.dataset.blockId)
-  if (block?.locator?.page && block.id !== lastBlockLocation) {
+  if (typeof block?.locator?.page === 'number' && block.locator.page > 0 && block.id !== lastBlockLocation) {
     lastBlockLocation = block.id
     reveal({ type: 'pdf', page: block.locator.page, bbox: validSourceBox(block.locator.bbox) ? block.locator.bbox : undefined })
   }
@@ -276,7 +276,7 @@ watch(issuesOnly, () => {
           <p v-for="issue in selectedBlock.issues || []" :key="issue.code">{{ issue.message || issue.code }}</p>
         </div>
         <details v-if="!word && layoutMode && unmappedBlocks.length" class="pdf-review-inspection">
-          <summary>{{ unmappedBlocks.length }} 个块无有效坐标，无法画框</summary>
+          <summary>{{ unmappedBlocks.length }} 个块缺少解析坐标；可唯一匹配的文字按原件位置展示</summary>
           <p v-for="block in unmappedBlocks" :key="block.id">{{ block.text || block.id }}</p>
         </details>
   </div>

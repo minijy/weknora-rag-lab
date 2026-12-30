@@ -195,3 +195,12 @@ class PrecisionRegressionTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_long_heading_repeated_inside_prose_uses_verified_whole_line():
+    from docreader.parser.source_locator import locate_lines
+    title = 'The Northern District Confirmation Instrument 2023'
+    text = f'### {title}\nThis may be cited as {title} and applies today.'
+    assert locate_lines(text, [title]) == [0]
+    # Two identical standalone headings still have no unique mapping.
+    assert locate_lines(f'{title}\n{title}', [title]) == [None]
