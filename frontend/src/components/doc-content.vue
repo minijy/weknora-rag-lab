@@ -1,5 +1,6 @@
 <script setup lang="ts">
 // @ts-nocheck
+import ImageOCRReview from './source-preview/ImageOCRReview.vue';
 import { marked } from "marked";
 import markedKatex from 'marked-katex-extension';
 import 'katex/dist/katex.min.css';
@@ -218,6 +219,30 @@ const props = defineProps(["visible", "details", "knowledgeType", "sourceInfo", 
 const sourceUrl = computed(() => documentSourceUrl(props.details));
 const emit = defineEmits(["closeDoc", "getDoc", "questionDeleted", "summaryStateChange", "reviewUpdated"]);
 const parseReviewReport = ref<any>(null);
+// Group user-facing notices while retaining every raw diagnostic below.
+const parseIssueGroups = computed(() => {
+  const report = parseReviewReport.value;
+  const blocks = new Map((report?.manifest?.blocks || []).map((b: any) => [b.id, b]));
+  const groups = new Map<string, any>();
+  for (const issue of report?.parse_artifacts?.report?.issues || []) {
+    const code = issue.code || issue.kind || '';
+    const imageNotice = ['image_processing_unresolved', 'multimodal_required'].includes(code);
+    const message = issue.message || issue.reason || issue.detail || '';
+    const key = imageNotice ? code : `${code}:${message}`;
+    if (!groups.has(key)) groups.set(key, {
+      key, count: 0, pages: new Set<number>(),
+      title: t(imageNotice ? 'knowledgeBase.parseImageNoticeTitle' : 'knowledgeBase.parseOtherNoticeTitle'),
+      message: imageNotice ? t('knowledgeBase.parseImageNoticeBody') : message,
+      failed: !imageNotice && /fail|error/i.test(code),
+    });
+    const group = groups.get(key);
+    group.count++;
+    const block: any = blocks.get(issue.block_id);
+    const page = block?.locator?.page;
+    if (Number.isInteger(page) && page > 0) group.pages.add(page);
+  }
+  return [...groups.values()].map(g => ({ ...g, pages: [...g.pages].sort((a: number, b: number) => a - b).join('、') }));
+});
 const parseReviewLoading = ref(false);
 const reviewSubmitting = ref(false);
 const reviewReason = ref('');
@@ -1904,6 +1929,7 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
             :file-name="details.title" :file-type="sourceReviewType" :blocks="parseReviewReport.manifest.blocks || []" />
         </section>
 
+        <ImageOCRReview v-if="details?.id && ['docx','html','htm'].includes((details.file_type || '').toLowerCase())" :key="`${details.id}-${parseReviewReport?.document_review?.attempt || 0}`" :knowledge-id="details.id" :kb-id="kbId" />
         <section v-if="parseReviewReport?.document_review" ref="parseReviewAnchor" class="setting-drawer__section parse-review-panel">
           <div class="parse-review-panel__head">
             <h4 class="setting-drawer__section-title">{{ $t('knowledgeBase.parseReportTitle') }}</h4>
@@ -1927,12 +1953,24 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
             <p v-if="parseReviewReport.parse_artifacts?.report?.issues?.length" class="parse-review-issues-title">
               {{ $t('knowledgeBase.parseIssuesTitle', { count: parseReviewReport.parse_artifacts.report.issues.length }) }}
             </p>
-            <ul v-if="parseReviewReport.parse_artifacts?.report?.issues?.length" class="parse-review-issues">
-              <li v-for="(issue, index) in parseReviewReport.parse_artifacts.report.issues" :key="`${issue.code}-${index}`">
-                <strong>{{ issue.code || issue.kind || '—' }}</strong>
-                <span>{{ issue.message || issue.reason || issue.detail || '' }}</span>
-              </li>
-            </ul>
+            <div v-if="parseIssueGroups.length" class="parse-review-issues">
+              <div v-for="group in parseIssueGroups" :key="group.key" class="parse-review-notice" :class="{ 'is-failed': group.failed }">
+                <div class="parse-review-notice__title">
+                  <strong>{{ group.title }}</strong>
+                  <span>{{ $t('knowledgeBase.parseNoticeCount', { count: group.count }) }}</span>
+                  <span v-if="group.pages">{{ $t('knowledgeBase.parseNoticePages', { pages: group.pages }) }}</span>
+                </div>
+                <p>{{ group.message }}</p>
+              </div>
+              <details class="parse-review-diagnostics">
+                <summary>{{ $t('knowledgeBase.parseTechnicalDetails') }}</summary>
+                <div v-for="(issue, index) in parseReviewReport.parse_artifacts.report.issues" :key="index">
+                  <code>{{ issue.code || issue.kind || '—' }}</code>
+                  <span>{{ issue.block_id }}</span>
+                  <p>{{ issue.message || issue.reason || issue.detail || '' }}</p>
+                </div>
+              </details>
+            </div>
             <details v-if="parseReviewReport.manifest?.blocks?.length" class="parse-review-blocks">
               <summary>{{ $t('knowledgeBase.parseBlocksLabel', { count: parseReviewReport.manifest.blocks.length }) }}</summary>
               <div v-for="block in parseReviewReport.manifest.blocks" :key="block.id" class="parse-review-block">
@@ -2330,9 +2368,17 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
 .parse-review-panel__head { justify-content: space-between; }
 .parse-review-summary { margin: 8px 0; color: var(--td-text-color-secondary); font-size: 12px; }
 .parse-review-issues-title { margin: 12px 0 4px; font-weight: 600; }
-.parse-review-issues { margin: 0; padding-left: 20px; color: var(--td-error-color); font-size: 12px; }
-.parse-review-issues li { margin: 4px 0; }
-.parse-review-issues li span { margin-left: 6px; }
+.parse-review-issues { margin: 8px 0; font-size: 12px; color: var(--td-text-color-primary); }
+.parse-review-notice { margin: 8px 0; padding: 12px; border-left: 3px solid var(--td-warning-color); background: var(--td-bg-color-container); border-radius: 4px; }
+.parse-review-notice.is-failed { border-left-color: var(--td-error-color); }
+.parse-review-notice__title { display: flex; flex-wrap: wrap; gap: 12px; align-items: baseline; }
+.parse-review-notice__title span, .parse-review-notice p { color: var(--td-text-color-secondary); }
+.parse-review-notice p { margin: 6px 0 0; line-height: 1.7; }
+.parse-review-diagnostics { margin: 10px 0; color: var(--td-text-color-secondary); overflow-wrap: anywhere; }
+.parse-review-diagnostics summary { cursor: pointer; }
+.parse-review-diagnostics > div { padding: 8px 0; border-bottom: 1px solid var(--td-component-border); }
+.parse-review-diagnostics span { margin-left: 8px; }
+.parse-review-diagnostics p { margin: 4px 0; }
 .parse-review-blocks { margin: 10px 0; font-size: 12px; }
 .parse-review-blocks summary { cursor: pointer; color: var(--td-brand-color); }
 .parse-review-block { padding: 7px 0; border-bottom: 1px solid var(--td-component-border); }

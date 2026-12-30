@@ -32,9 +32,14 @@ def visible_items(doc):
 
 
 def export_document(doc):
-    parts, blocks, review_only, offset = [], [], [], 0
+    parts, blocks, review_only, pictures, offset = [], [], [], [], 0
     for item in visible_items(doc):
         label = _value(item.label)
+        if label == 'picture':
+            for prov in item.prov:
+                page = doc.pages[prov.page_no]
+                box = prov.bbox.to_top_left_origin(page.size.height)
+                pictures.append({'page': prov.page_no, 'bbox': [box.l/page.size.width, box.t/page.size.height, box.r/page.size.width, box.b/page.size.height]})
         if label == 'table':
             grid = [['' for _ in range(item.data.num_cols)] for _ in range(item.data.num_rows)]
             for cell in item.data.table_cells:
@@ -80,4 +85,4 @@ def export_document(doc):
                 'type': 'pdf', 'page': prov.page_no,
                 'bbox': [bbox.l/page.size.width, bbox.t/page.size.height, bbox.r/page.size.width, bbox.b/page.size.height],
             }})
-    return {'content': '\n\n'.join(parts), 'source_blocks': blocks, 'pages': len(doc.pages), 'review_only_blocks': review_only}
+    return {'content': '\n\n'.join(parts), 'source_blocks': blocks, 'pages': len(doc.pages), 'review_only_blocks': review_only, 'picture_regions': pictures}

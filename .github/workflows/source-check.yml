@@ -1,10 +1,16 @@
 name: Source checks
 on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   go:
+    env:
+      GOMAXPROCS: '4'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -12,8 +18,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: go test -tags sqlite_fts5 ./internal/types ./internal/infrastructure/chunker
-      - run: go build -tags sqlite_fts5 -o /tmp/weknora ./cmd/server
+      - run: go test -p 2 -tags sqlite_fts5 ./internal/types ./internal/infrastructure/chunker ./internal/models/ocr
+      - run: go test -p 2 -tags sqlite_fts5 ./internal/application/service -run 'Test(ApplyMultimodalResolution|MultimodalResolution|MultimodalRegionResolution|StoredImageOCR|StoredChartCoordinates)'
+      - run: go build -p 2 -tags sqlite_fts5 -o /tmp/weknora ./cmd/server
   python:
     runs-on: ubuntu-latest
     steps:
@@ -22,3 +29,18 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m compileall -q docreader scripts
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check-i18n
+      - run: npm run build

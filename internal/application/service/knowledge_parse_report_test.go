@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -111,4 +112,16 @@ func TestStoredImageOCRProjectionDoesNotBorrowOrChangeParserText(t *testing.T) {
 	blocks[0].Attributes = nil
 	attachStoredImageOCR(blocks, []*types.Chunk{ocr, &conflicting}, "current")
 	require.Nil(t, blocks[0].Attributes)
+}
+
+func TestStoredChartCoordinatesSurviveJSONAndProjection(t *testing.T) {
+	info := types.ImageInfo{OCRText: "123", OCRRegions: []types.OCRTextRegion{{ID: "ocr-0", Text: "123", BBox: []float64{.1, .2, .3, .4}, Score: .95}}, ChartRelations: []types.ChartRelation{{ValueID: "ocr-0", Status: "needs_review"}}}
+	raw, err := json.Marshal([]types.ImageInfo{info})
+	require.NoError(t, err)
+	blocks := []types.ParseBlock{{ID: "figure", Kind: "image", Locator: map[string]interface{}{"type": "pdf", "page": 3, "bbox": []float64{.1, .2, .9, .8}}}}
+	ch := &types.Chunk{Content: "123", ChunkType: types.ChunkTypeImageOCR, ImageInfo: string(raw), SourceLocators: types.SourceLocators{{Type: "pdf", Page: 3, BBox: []float64{.1, .2, .9, .8}, SourceHash: "same"}}}
+	attachStoredImageOCR(blocks, []*types.Chunk{ch}, "same")
+	require.Equal(t, info.OCRRegions, blocks[0].Attributes["ocr_regions"])
+	require.Equal(t, info.ChartRelations, blocks[0].Attributes["chart_relations"])
+	require.Equal(t, "needs_review", blocks[0].Attributes["chart_review_status"])
 }

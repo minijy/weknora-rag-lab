@@ -253,6 +253,8 @@ func attachStoredImageOCR(blocks []types.ParseBlock, chunks []*types.Chunk, sour
 		}
 	}
 	texts := map[string]map[string]bool{}
+	layouts := map[string][]types.OCRTextRegion{}
+	relations := map[string][]types.ChartRelation{}
 	for _, ch := range chunks {
 		if ch == nil || ch.ChunkType != types.ChunkTypeImageOCR || strings.TrimSpace(ch.Content) == "" {
 			continue
@@ -269,6 +271,15 @@ func attachStoredImageOCR(blocks []types.ParseBlock, chunks []*types.Chunk, sour
 				texts[key] = map[string]bool{}
 			}
 			texts[key][ch.Content] = true
+			var infos []types.ImageInfo
+			if json.Unmarshal([]byte(ch.ImageInfo), &infos) == nil {
+				for _, info := range infos {
+					if info.OCRText == ch.Content && len(info.OCRRegions) > 0 {
+						layouts[key] = info.OCRRegions
+						relations[key] = info.ChartRelations
+					}
+				}
+			}
 		}
 	}
 	for i := range blocks {
@@ -293,5 +304,11 @@ func attachStoredImageOCR(blocks []types.ParseBlock, chunks []*types.Chunk, sour
 			b.Attributes["ocr_text"] = text
 		}
 		b.Attributes["ocr_display_mapping"] = "image_region"
+		key := imageRegionKey(loc)
+		if len(layouts[key]) > 0 {
+			b.Attributes["ocr_regions"] = layouts[key]
+			b.Attributes["chart_relations"] = relations[key]
+			b.Attributes["chart_review_status"] = "needs_review"
+		}
 	}
 }

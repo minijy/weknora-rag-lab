@@ -62,3 +62,12 @@ class PageNumberTests(unittest.TestCase):
         self.assertEqual(data['content'],'2\n\n£7.50')
         self.assertEqual(data['review_only_blocks'][0]['text'],'2')
         self.assertEqual(data['review_only_blocks'][0]['locator']['page'],2)
+
+class FigureRegionTests(unittest.TestCase):
+    def test_picture_without_text_still_exports_ocr_region(self):
+        picture = ExportTests().item('figure', '', label='picture')
+        doc=N(body='body',furniture=None,pages={1:N(size=N(width=100,height=100))})
+        doc.iterate_items=lambda **kwargs:iter([(picture,0)])
+        data=export_document(doc)
+        self.assertEqual(data['content'], '')
+        self.assertEqual(data['picture_regions'], [{'page':1,'bbox':[.1,.8,.7,.9]}])

@@ -108,7 +108,9 @@ type ImageInfo struct {
 	// 图片描述
 	Caption string `json:"caption"`
 	// 图片OCR文本
-	OCRText string `json:"ocr_text"`
+	OCRText        string          `json:"ocr_text"`
+	OCRRegions     []OCRTextRegion `json:"ocr_regions,omitempty"`
+	ChartRelations []ChartRelation `json:"chart_relations,omitempty"`
 	// Attrs 保存描述轮的图片观察结果（见 ImageAttrs / ImageAttrRegistry）和解析器 source.* 来源位置。
 	// 只记录模型确实回答了的属性：观察失败或取值非法的属性不会写入默认值，而是直接缺键，
 	// 因此读取方必须用 ImageAttrs.Observed 区分「未观察到」与「观察到了负值」。
@@ -262,4 +264,22 @@ func AssignChunkSeqIDs(tx *gorm.DB, chunks []*Chunk) error {
 		}
 	}
 	return nil
+}
+
+// OCRTextRegion coordinates are normalized to the recognized image, not the PDF.
+type OCRTextRegion struct {
+	ID    string    `json:"id"`
+	Text  string    `json:"text"`
+	BBox  []float64 `json:"bbox"`
+	Score float64   `json:"score"`
+}
+
+// Candidates are evidence-linked hypotheses, never verified chart facts.
+type ChartRelation struct {
+	ValueID            string   `json:"value_id"`
+	YearCandidates     []string `json:"year_candidates,omitempty"`
+	CategoryCandidates []string `json:"category_candidates,omitempty"`
+	MetricCandidates   []string `json:"metric_candidates,omitempty"`
+	Status             string   `json:"status"`
+	Reason             string   `json:"reason"`
 }

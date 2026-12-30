@@ -527,6 +527,10 @@ func (r *runContext) predictCaption(ctx context.Context, prompt, purpose string)
 // pipeline offers for it. The image_ocr purpose labels the VLM call in the
 // usage log so it can be told apart from the observation step.
 func (r *runContext) predictOCR(ctx context.Context, prompt string) (string, error) {
+	ctx = ocr.WithLayoutSink(ctx, func(regions []types.OCRTextRegion) {
+		r.imageInfo.OCRRegions = regions
+		r.imageInfo.ChartRelations = ocr.BuildChartCandidates(regions)
+	})
 	provider := strings.TrimSpace(r.vlmCfg.OCRProvider)
 	if provider == "" {
 		provider = "vlm"

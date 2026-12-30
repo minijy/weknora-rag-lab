@@ -36,7 +36,7 @@ class DoclingFurnitureManifestTests(unittest.TestCase):
         def run(args,**kwargs):
             Path(args[-1]).write_text(json.dumps(data))
             return SimpleNamespace(returncode=0)
-        with patch.dict('os.environ',{'DOCREADER_DOCLING_PYTHON':sys.executable}), patch('docreader.parser.docling_layout.subprocess.run',side_effect=run), patch('docreader.parser.docling_layout.attach_pdf_embedded_images'):
+        with patch.dict('os.environ',{'DOCREADER_DOCLING_PYTHON':sys.executable}), patch('docreader.parser.docling_layout.subprocess.run',side_effect=run), patch('docreader.parser.docling_layout.attach_pdf_embedded_images'), patch('docreader.parser.docling_layout.attach_pdf_figure_regions'):
             doc=parse_docling_layout(b'%PDF-test','test.pdf')
         finalize_parse_manifest(doc,file_type='pdf')
         footer=next(b for b in doc.parse_manifest.blocks if b.kind=='page_footer')

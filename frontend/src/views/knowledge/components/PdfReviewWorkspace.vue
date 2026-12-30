@@ -55,9 +55,24 @@ function blockDisplayText(block: ParseBlock) {
 const regions = computed(() => filtered.value.flatMap(block => {
   const loc = block.locator
   if (!loc || !Number.isInteger(loc.page) || Number(loc.page) < 1) return []
-  return [{ id: block.id, page: Number(loc.page), bbox: validSourceBox(loc.bbox) ? loc.bbox as number[] : [], text: blockDisplayText(block), kind: block.kind, displayRuns: validDisplayRuns(block), columnWidths: validColumnWidths(block), label: `${block.kind} · ${blockDisplayText(block) || (block.kind === 'image' ? '暂无已保存的图片识别文字' : block.id)}`, warning: hasIssue(block) }]
+  const parent = { id: block.id, page: Number(loc.page), bbox: validSourceBox(loc.bbox) ? loc.bbox as number[] : [], text: blockDisplayText(block), kind: block.kind, displayRuns: validDisplayRuns(block), columnWidths: validColumnWidths(block), label: `${block.kind} · ${blockDisplayText(block) || (block.kind === 'image' ? '暂无已保存的图片识别文字' : block.id)}`, warning: hasIssue(block) }
+  const tokens = block.attributes?.ocr_regions
+  if (block.kind !== 'image' || !Array.isArray(tokens) || !validSourceBox(loc.bbox)) return [parent]
+  const [l,t,r,b] = loc.bbox as number[]
+  const children = tokens.filter((x: any) => typeof x.text === 'string' && validSourceBox(x.bbox)).map((x: any) => {
+    const bbox = [l! + x.bbox[0]*(r!-l!), t!+x.bbox[1]*(b!-t!), l!+x.bbox[2]*(r!-l!), t!+x.bbox[3]*(b!-t!)]
+    return {...parent, id: `${block.id}::${x.id}`, text: x.text, kind: 'image_ocr_token',
+      displayRuns: [{start:0,end:Array.from(x.text).length,bbox}], bbox,
+      label: `${x.text} · OCR ${Math.round((x.score || 0)*100)}%`, warning: (x.score || 0) < .9}
+  })
+  return [{...parent, text: '', warning: true}, ...children]
 }))
-const selectedBlock = computed(() => props.blocks.find(block => block.id === selected.value))
+function chartText(block: ParseBlock, ids?: string[]) {
+  const tokens = block.attributes?.ocr_regions
+  if (!Array.isArray(tokens) || !ids?.length) return '未能确定'
+  return ids.map(id => tokens.find((x: any) => x.id === id)?.text || '?').join(' / ')
+}
+const selectedBlock = computed(() => props.blocks.find(block => block.id === selected.value.split('::')[0]))
 const unmappedBlocks = computed(() => filtered.value.filter(block => !validSourceBox(block.locator?.bbox)))
 function rightPageChanged(value: number) {
   if (layoutMode.value || !syncEnabled.value || activePane.value !== 'blocks') return
@@ -65,7 +80,7 @@ function rightPageChanged(value: number) {
   reveal({ type: 'pdf', page: value })
 }
 function selectRegion(id: string) {
-  const block = props.blocks.find(block => block.id === id)
+  const block = props.blocks.find(block => block.id === id.split('::')[0])
   if (!block) return
   if (layoutMode.value && syncEnabled.value) {
     activePane.value = 'blocks'
@@ -117,7 +132,7 @@ const pageOptions = computed(() => pages.value.map(value => ({
   label: t('knowledgeBase.pdfReviewPage', { page: value }),
   value,
 })))
-const hasIssue = (block: ParseBlock) => block.status !== 'completed' || !!block.issues?.length
+const hasIssue = (block: ParseBlock) => block.status !== 'completed' || !!block.issues?.length || block.attributes?.chart_review_status === 'needs_review'
 const filtered = computed(() => props.blocks.filter(block =>
   word.value ? block.issues?.some(issue => issue.code === 'docx_unresolved_revision') :
     (page.value == null || block.locator?.page === page.value) &&
@@ -279,6 +294,14 @@ watch(issuesOnly, () => {
         <div v-if="!word && layoutMode && selectedBlock" class="pdf-review-inspection" aria-live="polite">
           <strong>识别结果 · 第 {{ selectedBlock.locator?.page || '?' }} 页 · {{ selectedBlock.kind }}</strong>
           <p class="pdf-review-text">{{ blockDisplayText(selectedBlock) || '此区域没有已保存的识别文字' }}</p>
+          <details v-if="Array.isArray(selectedBlock.attributes?.chart_relations) && selectedBlock.attributes.chart_relations.length">
+            <summary>图表数据关联 · 待核对（不能作为已确认数据）</summary>
+            <p v-for="row in selectedBlock.attributes.chart_relations" :key="row.value_id">
+              数值：{{ chartText(selectedBlock, [row.value_id]) }}；年份候选：{{ chartText(selectedBlock, row.year_candidates) }}；
+              类别候选：{{ chartText(selectedBlock, row.category_candidates) }}；指标候选：{{ chartText(selectedBlock, row.metric_candidates) }}。
+              {{ row.reason }}
+            </p>
+          </details>
           <p v-for="issue in selectedBlock.issues || []" :key="issue.code">{{ issue.message || issue.code }}</p>
         </div>
         <details v-if="!word && layoutMode && unmappedBlocks.length" class="pdf-review-inspection">

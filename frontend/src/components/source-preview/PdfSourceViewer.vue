@@ -85,11 +85,11 @@ function pageStyle(page: number) {
 type ReviewRegion = NonNullable<typeof props.regions>[number]
 const recoveredRegions = reactive<Record<string, ReviewRegion>>({})
 const displayRegions = computed(() => (props.regions || []).flatMap(region => {
-  if (validSourceBox(region.bbox)) return [region]
-  return recoveredRegions[region.id] ? [recoveredRegions[region.id]!] : []
+  if (recoveredRegions[region.id]) return [recoveredRegions[region.id]!]
+  return validSourceBox(region.bbox) ? [region] : []
 }))
 async function recoverPageRegions(pageNumber: number, page: PdfPage) {
-  const missing = (props.regions || []).filter(r => r.page === pageNumber && !validSourceBox(r.bbox) && !recoveredRegions[r.id])
+  const missing = (props.regions || []).filter(r => r.page === pageNumber && !r.displayRuns?.length && !recoveredRegions[r.id] && ['text', 'heading', 'legal_clause'].includes(r.kind || ''))
   if (!missing.length) return
   const content = await page.getTextContent()
   const viewport = page.getViewport({ scale: 1 })
@@ -120,7 +120,9 @@ async function recoverPageRegions(pageNumber: number, page: PdfPage) {
   }
 }
 
+const fittedFonts = reactive<Record<string, number>>({})
 function regionTextStyle(region: ReviewRegion) {
+  if (fittedFonts[region.id] !== undefined) return {fontSize: `${fittedFonts[region.id]}px`}
   const w = region.bbox[2] - region.bbox[0]
   const h = (region.bbox[3] - region.bbox[1]) * pageRatio(region.page)
   const count = Math.max(1, Array.from(region.text || '').length)
@@ -133,15 +135,25 @@ async function fitParsedText(pageNumber: number) {
   if (!page || !props.layoutTextOnly) return
   for (const node of page.querySelectorAll<HTMLElement>('.is-parsed-text')) {
     if (node.dataset.hasRuns === 'true') continue
-    // Preserve the supplied region; reduce only the display font when wrapping
-    // or table borders would otherwise hide recognized text.
-    for (let attempt = 0; attempt < 12; attempt++) {
-      if (node.scrollHeight <= node.clientHeight + 1 && node.scrollWidth <= node.clientWidth + 1) break
-      const font = parseFloat(getComputedStyle(node).fontSize)
-      node.style.fontSize = `${font * .9 / Math.max(1, page.clientWidth) * 100}cqw`
+    const content = node.querySelector<HTMLElement>('[data-region-content]')
+    if (!content || !content.textContent?.trim()) continue
+    // Measure natural content separately from the fixed source box. Recompute
+    // from scratch after zoom/resize, avoiding cumulative font shrinkage.
+    let lo = .25, hi = Math.min(node.clientHeight / 1.2, page.clientWidth * .028)
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const mid = (lo + hi) / 2
+      node.style.fontSize = `${mid}px`
+      if (content.scrollHeight <= node.clientHeight && content.scrollWidth <= node.clientWidth) lo = mid
+      else hi = mid
     }
+    node.style.fontSize = `${lo}px`
+    if (node.dataset.regionId && page.clientWidth) fittedFonts[node.dataset.regionId] = lo
   }
 }
+watch([displayRegions, pageCount, zoom], async () => {
+  await nextTick()
+  for (const page of pageElements.keys()) await fitParsedText(page)
+}, {flush:'post'})
 function displayRunStyle(region: ReviewRegion, run: { bbox: number[] }) {
   const [left, top, right, bottom] = region.bbox
   return { position: 'absolute' as const, left: `${(run.bbox[0]-left)/(right-left)*100}%`,
@@ -544,6 +556,7 @@ onMounted(() => {
     if (width && Math.abs(width - containerWidth) > 8) {
       containerWidth = width
       rerenderVisible()
+      if (props.layoutTextOnly) for (const page of pageElements.keys()) void fitParsedText(page)
     }
   })
   if (scroller.value) resizeObserver.observe(scroller.value)
@@ -589,13 +602,13 @@ defineExpose({ relocate: () => applyLocate(props.locate) })
         <div v-if="displayRegions.length" class="pdf-source-page__regions">
           <button v-for="region in displayRegions.filter(r => r.page === page)" :key="region.id"
             type="button" class="pdf-source-region" :class="{ 'is-selected': selectedRegion === region.id, 'is-warning': region.warning, 'is-parsed-text': layoutTextOnly }"
-            :data-has-runs="!!region.displayRuns?.length" :aria-label="region.label" :aria-pressed="selectedRegion === region.id" :title="region.label"
+            :data-region-id="region.id" :data-has-runs="!!region.displayRuns?.length" :aria-label="region.label" :aria-pressed="selectedRegion === region.id" :title="region.label"
             :style="{ left: `${region.bbox[0] * 100}%`, top: `${region.bbox[1] * 100}%`, width: `${(region.bbox[2] - region.bbox[0]) * 100}%`, height: `${(region.bbox[3] - region.bbox[1]) * 100}%`, ...(layoutTextOnly ? regionTextStyle(region) : {}) }"
             @click.stop="emit('regionSelect', region.id)">
             <template v-if="layoutTextOnly">
-              <template v-if="region.displayRuns?.length"><span data-display-run v-for="(run, ri) in region.displayRuns" :key="ri" :style="displayRunStyle(region, run)"><svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><text x="0" y="85" font-size="100" textLength="100" lengthAdjust="spacingAndGlyphs">{{ displayRunText(region, run) }}</text></svg></span></template>
-              <table v-else-if="tableRows(region).length" :style="region.columnWidths?.length ? { tableLayout: 'fixed' } : {}"><colgroup v-if="region.columnWidths?.length"><col v-for="(width, ci) in region.columnWidths" :key="ci" :style="{ width: `${width * 100}%` }" /></colgroup><tbody><tr v-for="(row, i) in tableRows(region)" :key="i"><td v-for="(cell, j) in row" :key="j">{{ cell }}</td></tr></tbody></table>
-              <span v-else>{{ pdfReviewDisplayText(region.text || '', region.kind) }}</span>
+              <template v-if="region.displayRuns?.length"><span data-display-run v-for="(run, ri) in region.displayRuns" :key="ri" :style="displayRunStyle(region, run)"><svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><text x="0" y="50" dominant-baseline="central" font-size="80" textLength="100" lengthAdjust="spacingAndGlyphs">{{ displayRunText(region, run) }}</text></svg></span></template>
+              <div v-else data-region-content class="pdf-region-content"><table v-if="tableRows(region).length" :style="region.columnWidths?.length ? { tableLayout: 'fixed' } : {}"><colgroup v-if="region.columnWidths?.length"><col v-for="(width, ci) in region.columnWidths" :key="ci" :style="{ width: `${width * 100}%` }" /></colgroup><tbody><tr v-for="(row, i) in tableRows(region)" :key="i"><td v-for="(cell, j) in row" :key="j">{{ cell }}</td></tr></tbody></table>
+              <span v-else>{{ pdfReviewDisplayText(region.text || '', region.kind) }}</span></div>
             </template>
           </button>
         </div>
@@ -703,8 +716,10 @@ defineExpose({ relocate: () => applyLocate(props.locate) })
   &.is-parsed-text {
     color: #111; font-family: "Times New Roman", "Songti SC", serif; font-weight: normal;
     line-height: 1.15; text-align: left; white-space: pre-wrap; overflow: hidden;
-    display: block; overflow-wrap: anywhere; border-radius: 0;
-    table { width: 100%; height: 100%; border-collapse: collapse; font-size: inherit; }
+    svg { display: block; }
+    display: block; overflow-wrap: anywhere; border-radius: 0; min-width: 0; min-height: 0;
+    .pdf-region-content { width: 100%; line-height: 1.2; white-space: pre-wrap; }
+    table { width: 100%; border-collapse: collapse; font-size: inherit; }
     td { border: 1px solid #bbb; padding: 1px 2px; vertical-align: top; }
   }
 }

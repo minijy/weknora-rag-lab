@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/config"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/utils"
 )
 
@@ -93,6 +94,11 @@ func Recognize(ctx context.Context, provider string, image []byte, cfg config.OC
 		return "", fmt.Errorf("OCR response exceeds 8 MiB")
 	}
 	text, err := decodeResponse(provider, raw)
+	if err == nil {
+		if sink, ok := ctx.Value(layoutSinkKey{}).(func([]types.OCRTextRegion)); ok {
+			sink(decodeLayout(provider, raw, image))
+		}
+	}
 	if err != nil {
 		return "", err
 	}
