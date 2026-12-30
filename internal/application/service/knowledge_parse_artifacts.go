@@ -100,6 +100,13 @@ func (s *knowledgeService) persistDocumentParseArtifacts(
 		SchemaVersion: "1.0", Attempt: attempt, Report: result.ParseManifest.Report,
 		Artifacts: refs, UpdatedAt: time.Now().UTC(),
 	}
+	for _, block := range result.ParseManifest.Blocks {
+		if block.Kind == "image" {
+			state.MultimodalRegions = append(state.MultimodalRegions, types.ParseBlock{
+				ID: block.ID, Kind: block.Kind, Status: block.Status, Locator: block.Locator, Issues: block.Issues,
+			})
+		}
+	}
 	if err := knowledge.SetParseArtifactState(state); err != nil {
 		rollback()
 		return fmt.Errorf("set parse artifact state: %w", err)

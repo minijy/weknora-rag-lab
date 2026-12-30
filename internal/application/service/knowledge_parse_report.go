@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -41,7 +44,11 @@ func (s *KnowledgePostProcessService) reconcileMultimodalParseReport(
 		}
 	}
 	resolved := len(resolvedParents)
-	applyMultimodalResolution(state, resolved, chunkCount, multimodalChunkCount)
+	if len(state.MultimodalRegions) > 0 {
+		applyMultimodalRegionResolution(state, state.MultimodalRegions, chunks, knowledge.FileHash, true)
+	} else {
+		applyMultimodalResolution(state, resolved, chunkCount, multimodalChunkCount)
+	}
 	if err := knowledge.SetParseArtifactState(state); err != nil {
 		return err
 	}
@@ -134,4 +141,97 @@ func removeResolvedMultimodalIssues(issues []types.ParseIssue) []types.ParseIssu
 		}
 	}
 	return kept
+}
+
+// imageRegionKey deliberately requires a region, never just a page/parent.
+// A page may contain many unrelated images and several can share one chunk.
+func imageRegionKey(loc types.SourceLocator) string {
+	if loc.Type == "pdf" && loc.Page > 0 && len(loc.BBox) == 4 && loc.BBox[0] < loc.BBox[2] && loc.BBox[1] < loc.BBox[3] {
+		return fmt.Sprintf("pdf:%d:%.4f:%.4f:%.4f:%.4f", loc.Page, loc.BBox[0], loc.BBox[1], loc.BBox[2], loc.BBox[3])
+	}
+	if loc.SourceID != "" {
+		return loc.Type + ":" + loc.SourceID
+	}
+	return ""
+}
+
+// Project downstream evidence onto individual regions. The immutable parser
+// artifact and approval record are never edited by this calculation.
+func applyMultimodalRegionResolution(state *types.KnowledgeParseArtifactState, regions []types.ParseBlock, chunks []*types.Chunk, sourceHash string, finished bool) map[string]bool {
+	keys := map[string][]string{}
+	imageIDs := map[string]bool{}
+	for _, b := range regions {
+		if b.Kind != "image" || b.Status != types.BlockStatusPending {
+			continue
+		}
+		imageIDs[b.ID] = true
+		raw, _ := json.Marshal(b.Locator)
+		var loc types.SourceLocator
+		if json.Unmarshal(raw, &loc) == nil {
+			if key := imageRegionKey(loc); key != "" {
+				keys[key] = append(keys[key], b.ID)
+			}
+		}
+	}
+	resolved := map[string]bool{}
+	count, multi := 0, 0
+	for _, ch := range chunks {
+		if ch == nil || strings.TrimSpace(ch.Content) == "" {
+			continue
+		}
+		count++
+		if ch.ChunkType != types.ChunkTypeImageOCR && ch.ChunkType != types.ChunkTypeImageCaption {
+			continue
+		}
+		multi++
+		for _, loc := range ch.SourceLocators {
+			if sourceHash != "" && loc.SourceHash != sourceHash {
+				continue
+			}
+			ids := keys[imageRegionKey(loc)]
+			if len(ids) == 1 {
+				resolved[ids[0]] = true
+			}
+		}
+	}
+	delta := len(resolved) - state.MultimodalResolvedBlocks
+	state.Report.CompletedBlocks += delta
+	state.Report.UnresolvedBlocks -= delta
+	if state.Report.CountsByStatus == nil {
+		state.Report.CountsByStatus = map[string]int{}
+	}
+	state.Report.CountsByStatus[types.BlockStatusCompleted] += delta
+	state.Report.CountsByStatus[types.BlockStatusPending] -= delta
+	state.MultimodalResolvedBlocks = len(resolved)
+	issues := make([]types.ParseIssue, 0, len(state.Report.Issues))
+	for _, issue := range state.Report.Issues {
+		if imageIDs[issue.BlockID] && (issue.Code == "multimodal_required" || issue.Code == "image_processing_unresolved") {
+			continue
+		}
+		issues = append(issues, issue)
+	}
+	for _, b := range regions {
+		if !imageIDs[b.ID] || resolved[b.ID] {
+			continue
+		}
+		issue := types.ParseIssue{Code: "multimodal_required", BlockID: b.ID, Message: "图片文字识别或描述尚未完成", Retryable: true}
+		if finished {
+			issue.Code = "image_processing_unresolved"
+			issue.Message = "图片处理已结束，但未保存可用的识别文字或描述，请核对原图。"
+		}
+		issues = append(issues, issue)
+	}
+	state.Report.Issues = issues
+	if state.Report.BlockCount > 0 {
+		state.Report.Completeness = float64(state.Report.CompletedBlocks) / float64(state.Report.BlockCount)
+	}
+	if state.Report.UnresolvedBlocks == 0 && state.Report.CountsByStatus[types.BlockStatusManualReview] == 0 {
+		state.Report.Status = "completed"
+	} else if state.Report.CountsByStatus[types.BlockStatusManualReview] > 0 {
+		state.Report.Status = "manual_review"
+	} else {
+		state.Report.Status = "partial"
+	}
+	state.FinalDocument = newFinalDocumentState(state.Report.Status, count, multi)
+	return resolved
 }

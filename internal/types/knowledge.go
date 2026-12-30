@@ -503,6 +503,7 @@ type KnowledgeParseArtifactState struct {
 	Report                   ParseQualityReport  `json:"report"`
 	Artifacts                []ParseArtifactRef  `json:"artifacts"`
 	MultimodalResolvedBlocks int                 `json:"multimodal_resolved_blocks,omitempty"`
+	MultimodalRegions        []ParseBlock        `json:"multimodal_regions,omitempty"`
 	FinalDocument            *FinalDocumentState `json:"final_document,omitempty"`
 	UpdatedAt                time.Time           `json:"updated_at"`
 }

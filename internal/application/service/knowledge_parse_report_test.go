@@ -43,3 +43,54 @@ func TestApplyMultimodalResolutionIsIdempotent(t *testing.T) {
 	require.Empty(t, state.Report.Issues)
 	require.Equal(t, "knowledge_chunks", state.FinalDocument.Representation)
 }
+
+func TestMultimodalResolutionUsesImagesNotSharedParent(t *testing.T) {
+	regions := []types.ParseBlock{}
+	for i, id := range []string{"image-a", "image-b", "image-c"} {
+		regions = append(regions, types.ParseBlock{ID: id, Kind: "image", Status: types.BlockStatusPending, Locator: map[string]interface{}{"type": "pdf", "page": 3, "bbox": []float64{.1, float64(i) * .2, .9, float64(i)*.2 + .1}}})
+	}
+	state := &types.KnowledgeParseArtifactState{Report: types.ParseQualityReport{Status: "partial", BlockCount: 57, CompletedBlocks: 54, UnresolvedBlocks: 3, CountsByKind: map[string]int{"image": 3, "text": 54}, CountsByStatus: map[string]int{"completed": 54, "pending": 3}, Issues: []types.ParseIssue{{Code: "multimodal_required", BlockID: "image-a"}, {Code: "multimodal_required", BlockID: "image-b"}, {Code: "multimodal_required", BlockID: "image-c"}}}}
+	chunks := []*types.Chunk{}
+	for _, y := range []float64{0, .2, .2} {
+		chunks = append(chunks, &types.Chunk{ParentChunkID: "same-parent", Content: "actual OCR", ChunkType: types.ChunkTypeImageOCR, SourceLocators: types.SourceLocators{{Type: "pdf", Page: 3, BBox: []float64{.1, y, .9, y + .1}, SourceHash: "source"}}})
+	}
+	for n := 0; n < 2; n++ {
+		resolved := applyMultimodalRegionResolution(state, regions, chunks, "source", true)
+		require.Len(t, resolved, 2)
+		require.Equal(t, 56, state.Report.CompletedBlocks)
+		require.Equal(t, 1, state.Report.UnresolvedBlocks)
+		require.Len(t, state.Report.Issues, 1)
+		require.Equal(t, "image-c", state.Report.Issues[0].BlockID)
+		require.Equal(t, "image_processing_unresolved", state.Report.Issues[0].Code)
+	}
+}
+
+func TestMultimodalRegionResolutionRejectsUnverifiedEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		hash      string
+		box       []float64
+		content   string
+		duplicate bool
+	}{
+		{"stale source", "old", []float64{.1, .2, .9, .4}, "OCR", false},
+		{"unversioned source", "", []float64{.1, .2, .9, .4}, "OCR", false},
+		{"page only", "source", nil, "OCR", false},
+		{"empty output", "source", []float64{.1, .2, .9, .4}, " ", false},
+		{"ambiguous region", "source", []float64{.1, .2, .9, .4}, "OCR", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			regions := []types.ParseBlock{{ID: "img", Kind: "image", Status: types.BlockStatusPending, Locator: map[string]interface{}{"type": "pdf", "page": 3, "bbox": []float64{.1, .2, .9, .4}}}}
+			if tc.duplicate {
+				b := regions[0]
+				b.ID = "other"
+				regions = append(regions, b)
+			}
+			state := &types.KnowledgeParseArtifactState{Report: types.ParseQualityReport{BlockCount: len(regions), UnresolvedBlocks: len(regions), CountsByStatus: map[string]int{"pending": len(regions)}}}
+			chunks := []*types.Chunk{{Content: tc.content, ChunkType: types.ChunkTypeImageOCR, SourceLocators: types.SourceLocators{{Type: "pdf", Page: 3, BBox: tc.box, SourceHash: tc.hash}}}}
+			require.Empty(t, applyMultimodalRegionResolution(state, regions, chunks, "source", true))
+			require.Zero(t, state.Report.CompletedBlocks)
+			require.Equal(t, len(regions), state.Report.UnresolvedBlocks)
+		})
+	}
+}

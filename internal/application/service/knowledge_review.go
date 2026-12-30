@@ -107,6 +107,44 @@ func (s *knowledgeService) GetKnowledgeParseReport(
 			break
 		}
 	}
+	// Overlay current saved OCR/caption evidence for this tenant and attempt.
+	// Legacy documents need no reparse or model call; stored approval hashes stay intact.
+	if resp.Manifest != nil && artifacts != nil && resp.Manifest.Attempt == artifacts.Attempt &&
+		resp.Manifest.Report.CountsByKind["image"] > 0 && s.chunkRepo != nil {
+		chunks, chunkErr := s.chunkRepo.ListChunksByKnowledgeIDAndTypes(ctx, tenantID, knowledge.ID,
+			[]types.ChunkType{types.ChunkTypeText, types.ChunkTypeImageOCR, types.ChunkTypeImageCaption})
+		if chunkErr != nil {
+			return nil, chunkErr
+		}
+		projected := *artifacts
+		projected.Report = resp.Manifest.Report
+		projected.Report.CountsByStatus = make(map[string]int, len(resp.Manifest.Report.CountsByStatus))
+		for key, value := range resp.Manifest.Report.CountsByStatus {
+			projected.Report.CountsByStatus[key] = value
+		}
+		projected.MultimodalResolvedBlocks = 0
+		finished := knowledge.ParseStatus == "completed"
+		resolved := applyMultimodalRegionResolution(&projected, resp.Manifest.Blocks, chunks, knowledge.FileHash, finished)
+		for i := range resp.Manifest.Blocks {
+			b := &resp.Manifest.Blocks[i]
+			if b.Kind != "image" || b.Status != types.BlockStatusPending {
+				continue
+			}
+			b.Issues = removeResolvedMultimodalIssues(b.Issues)
+			if resolved[b.ID] {
+				b.Status = types.BlockStatusCompleted
+			} else {
+				for _, issue := range projected.Report.Issues {
+					if issue.BlockID == b.ID && (issue.Code == "multimodal_required" || issue.Code == "image_processing_unresolved") {
+						b.Issues = append(b.Issues, issue)
+					}
+				}
+			}
+		}
+		resp.Manifest.RebuildReport()
+		projected.Report = resp.Manifest.Report
+		resp.ParseArtifacts = &projected
+	}
 	return resp, nil
 }
 
