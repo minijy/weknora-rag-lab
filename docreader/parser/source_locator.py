@@ -351,7 +351,7 @@ def page_blocks(
         # locally non-monotonic.
         while norm_start < len(positions) and positions[norm_start] < at:
             norm_start += 1
-        ln = {**ln, "_source_end": line_end(at, ln, norm_start)}
+        ln = {**ln, "_source_start": at, "_source_end": line_end(at, ln, norm_start)}
         if paragraphs:
             prev = paragraphs[-1][1][-1]
             col_right = max(p["bbox"][2] for p in paragraphs[-1][1])
@@ -374,7 +374,15 @@ def page_blocks(
         locator = dict(page_only)
         locator["bbox"] = geometry.bbox(_union(m["bbox"] for m in members))
         locator["source_id"] = f"pdf:{page_number}:{at}:{stop}"
-        blocks.append({"start": offset + at, "end": offset + stop, "locator": locator})
+        runs = []
+        for line in members:
+            a, b = line["_source_start"], line["_source_end"]
+            while b > a and page_text[b-1].isspace():
+                b -= 1
+            if at <= a < b <= stop:
+                runs.append({"start": a - at, "end": b - at, "bbox": geometry.bbox(line["bbox"])})
+        blocks.append({"start": offset + at, "end": offset + stop, "locator": locator,
+                       "attributes": {"display_runs": runs}})
         cursor = stop
     if cursor < len(page_text) and page_text[cursor:].strip():
         blocks.append({"start": offset + cursor, "end": end, "locator": dict(page_only)})

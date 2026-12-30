@@ -1,6 +1,7 @@
 """Derive a conservative region manifest from every parser result."""
 
 import hashlib
+from bisect import bisect_right, bisect_left
 import json
 import re
 from typing import Any, Dict, Iterable, Optional
@@ -40,7 +41,13 @@ def _locator_for(start: int, end: int, source_blocks: Iterable[dict]) -> Dict[st
         if overlap > best_overlap or (overlap == best_overlap and exact_region):
             best, best_overlap = source, overlap
     locator = (best or {}).get("locator", {})
-    return dict(locator) if isinstance(locator, dict) else {}
+    result = dict(locator) if isinstance(locator, dict) else {}
+    # Overlap establishes page provenance, not a bounding box for all text.
+    # Special units (e.g. a multi-row table) may deliberately remain unsplit.
+    if best and (int(best["start"]) > start or int(best["end"]) < end):
+        result.pop("bbox", None)
+        result.pop("source_id", None)
+    return result
 
 
 def _classify(text: str) -> tuple[str, str, str, list[ParseIssue]]:
@@ -101,6 +108,46 @@ def _atomic_segments(content: str) -> list[tuple[int, int]]:
     return out
 
 
+def _review_segments(document: Document, file_type: str) -> list[tuple[int, int]]:
+    """Respect native PDF region boundaries without changing document/chunk text."""
+    segments = _atomic_segments(document.content)
+    if file_type != "pdf":
+        return segments
+    boundaries = sorted({int(source[key]) for source in document.source_blocks
+                         if source.get("locator", {}).get("bbox")
+                         for key in ("start", "end")
+                         if isinstance(source.get(key), int)})
+    out = []
+    for start, end in segments:
+        text = document.content[start:end]
+        # A table/image/formula is one semantic review unit, even where the
+        # parser supplied row or glyph locations. Never turn tables into prose.
+        if _classify(text)[0] in ("table", "image", "formula"):
+            out.append((start, end))
+            continue
+        cuts = [start, *boundaries[bisect_right(boundaries, start):bisect_left(boundaries, end)], end]
+        for a, b in zip(cuts, cuts[1:]):
+            while a < b and document.content[a].isspace():
+                a += 1
+            while b > a and document.content[b-1].isspace():
+                b -= 1
+            if a < b:
+                out.append((a, b))
+    return out
+
+
+def _display_attributes(start: int, end: int, sources: Iterable[dict]) -> dict:
+    for source in sources:
+        if source.get("start", end + 1) <= start and source.get("end", -1) >= end:
+            runs = source.get("attributes", {}).get("display_runs", [])
+            shift = start - source["start"]
+            selected = [{**run, "start": run["start"] - shift, "end": run["end"] - shift}
+                        for run in runs if run["start"] >= shift and run["end"] <= end - source["start"]]
+            if selected:
+                return {"display_runs": selected}
+    return {}
+
+
 def finalize_parse_manifest(
     document: Document,
     *,
@@ -143,11 +190,12 @@ def finalize_parse_manifest(
     blocks: list[ParseBlock] = []
     pages_with_ocr_review = set()
     pages_with_table_review = set()
-    for seq, (start, end) in enumerate(_atomic_segments(document.content)):
+    for seq, (start, end) in enumerate(_review_segments(document, file_type)):
         text = document.content[start:end]
         kind, route, status, issues = _classify(text)
         locator = _locator_for(start, end, document.source_blocks)
-        attributes = {"text_sha1": hashlib.sha1(text.encode("utf-8")).hexdigest()}
+        attributes = {"text_sha1": hashlib.sha1(text.encode("utf-8")).hexdigest(),
+                      **_display_attributes(start, end, document.source_blocks)}
         if kind == "image":
             reference = text.strip().partition("](")[2].removesuffix(")")
             if reading := figure_ocr.get(reference):

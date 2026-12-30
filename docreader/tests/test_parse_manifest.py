@@ -198,3 +198,36 @@ def test_single_character_paragraph_does_not_consume_next_page_heading():
     assert texts == ['署名','2','SCHEDULE','正文']
     assert blocks[1].locator['page'] == 2
     assert blocks[2].locator['page'] == 3
+
+
+def test_pdf_single_newline_page_uses_native_regions_not_largest_overlap():
+    text = 'ENERGY\nA first paragraph.\nA lower paragraph.'
+    a, b = text.index('A first'), text.index('A lower')
+    doc = Document(content=text, source_blocks=[
+        {'start':0,'end':a,'locator':{'type':'pdf','page':1,'bbox':[.3,.1,.7,.13]}},
+        {'start':a,'end':b,'locator':{'type':'pdf','page':1,'bbox':[.1,.3,.8,.35]},
+         'attributes':{'display_runs':[{'start':0,'end':len('A first paragraph.'),'bbox':[.1,.3,.8,.35]}]}},
+        {'start':b,'end':len(text),'locator':{'type':'pdf','page':1,'bbox':[.1,.7,.8,.75]}},
+    ])
+    finalize_parse_manifest(doc, file_type='pdf')
+    blocks = doc.parse_manifest.blocks
+    assert [text[x.start:x.end] for x in blocks] == ['ENERGY','A first paragraph.','A lower paragraph.']
+    assert [x.locator['bbox'][1] for x in blocks] == [.1,.3,.7]
+    assert blocks[1].attributes['display_runs'][0]['end'] == len('A first paragraph.')
+    assert doc.content == text
+
+
+def test_pdf_native_region_boundaries_preserve_tables_and_unmapped_text():
+    text = '| Name | Value |\n| --- | --- |\n| Fee | 5 |\n\nUnmapped words\nMapped words'
+    at = text.index('Mapped words')
+    doc = Document(content=text, source_blocks=[
+        {'start':0,'end':16,'locator':{'type':'pdf','page':1,'bbox':[.1,.1,.8,.2]}},
+        {'start':at,'end':len(text),'locator':{'type':'pdf','page':1,'bbox':[.1,.7,.8,.8]}},
+    ])
+    finalize_parse_manifest(doc,file_type='pdf')
+    table, unmapped, mapped = doc.parse_manifest.blocks
+    assert table.kind == 'table'
+    assert text[unmapped.start:unmapped.end] == 'Unmapped words'
+    assert 'bbox' not in unmapped.locator
+    assert text[mapped.start:mapped.end] == 'Mapped words'
+    assert mapped.locator['bbox'][1] == .7
